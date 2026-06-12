@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cropper Library Demo</title>
+    <link rel="stylesheet" href="../cropper/styles/cropper.css">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #111;
+            color: #e5e5e5;
+            min-height: 100vh;
+            padding: 32px;
+        }
+        h1 { font-size: 24px; margin-bottom: 8px; }
+        h2 { font-size: 18px; margin: 24px 0 12px; color: #aaa; }
+        .subtitle { color: #888; font-size: 14px; margin-bottom: 24px; }
+
+        .demo-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            gap: 24px;
+            margin-bottom: 32px;
+        }
+        .demo-card {
+            background: #1a1a1a;
+            border: 1px solid #333;
+            border-radius: 12px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .demo-card h3 {
+            font-size: 15px;
+            font-weight: 600;
+        }
+        .demo-card p {
+            font-size: 13px;
+            color: #888;
+            line-height: 1.5;
+        }
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.15s, transform 0.1s;
+        }
+        button:active { transform: scale(0.97); }
+        .btn-primary { background: #4357b4; color: #fff; }
+        .btn-primary:hover { background: #5268c5; }
+        .btn-secondary { background: #252525; color: #aaa; }
+        .btn-secondary:hover { background: #333; color: #e5e5e5; }
+
+        .result {
+            margin-top: 16px;
+            padding: 12px;
+            background: #0a0a0a;
+            border-radius: 8px;
+            font-size: 13px;
+            color: #888;
+            min-height: 40px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .result img {
+            border-radius: 50%;
+            border: 2px solid #333;
+        }
+        .result-rect img {
+            border-radius: 8px;
+        }
+
+        .inline-container {
+            width: 100%;
+            border: 1px solid #333;
+            border-radius: 8px;
+            overflow: hidden;
+            min-height: 200px;
+        }
+
+        .log {
+            margin-top: 24px;
+            padding: 16px;
+            background: #0a0a0a;
+            border: 1px solid #222;
+            border-radius: 8px;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+            font-size: 12px;
+            color: #888;
+            max-height: 300px;
+            overflow-y: auto;
+            line-height: 1.8;
+        }
+        .log .entry { border-bottom: 1px solid #1a1a1a; padding: 2px 0; }
+        .log .entry:last-child { border-bottom: none; }
+        .log .time { color: #555; }
+        .log .event { color: #4357b4; }
+        .log .data { color: #6a9955; }
+    </style>
+</head>
+<body>
+    <h1>Cropper Library Demo</h1>
+    <p class="subtitle">Testing all shapes, interactions, and features</p>
+
+    <h2>1. Modal Mode (openCropper)</h2>
+    <div class="demo-grid">
+        <!-- Circle crop -->
+        <div class="demo-card">
+            <h3>Circle Crop (default)</h3>
+            <p>Default shape. Upload an image or use a sample to test drag, zoom, and crop.</p>
+            <input type="file" id="file-circle" accept="image/*" style="display:none">
+            <div style="display:flex;gap:8px">
+                <button class="btn-primary" onclick="document.getElementById('file-circle').click()">Upload Image</button>
+                <button class="btn-secondary" onclick="testCircleSample()">Use Sample</button>
+            </div>
+            <div class="result" id="result-circle">No result yet</div>
+        </div>
+
+        <!-- Rectangle crop -->
+        <div class="demo-card">
+            <h3>Rectangle 16:9</h3>
+            <p>Rectangle shape with 16:9 aspect ratio. Output: 800x450.</p>
+            <input type="file" id="file-rect" accept="image/*" style="display:none">
+            <div style="display:flex;gap:8px">
+                <button class="btn-primary" onclick="document.getElementById('file-rect').click()">Upload Image</button>
+                <button class="btn-secondary" onclick="testRectSample()">Use Sample</button>
+            </div>
+            <div class="result result-rect" id="result-rect">No result yet</div>
+        </div>
+
+        <!-- Free crop -->
+        <div class="demo-card">
+            <h3>Free Crop</h3>
+            <p>No shape mask. The entire viewport is the crop area.</p>
+            <input type="file" id="file-free" accept="image/*" style="display:none">
+            <div style="display:flex;gap:8px">
+                <button class="btn-primary" onclick="document.getElementById('file-free').click()">Upload Image</button>
+                <button class="btn-secondary" onclick="testFreeSample()">Use Sample</button>
+            </div>
+            <div class="result result-rect" id="result-free">No result yet</div>
+        </div>
+
+        <!-- With rotation -->
+        <div class="demo-card">
+            <h3>Circle + Rotation</h3>
+            <p>Circle crop with rotation enabled. Use R/Shift+R keys or toolbar buttons.</p>
+            <input type="file" id="file-rotate" accept="image/*" style="display:none">
+            <div style="display:flex;gap:8px">
+                <button class="btn-primary" onclick="document.getElementById('file-rotate').click()">Upload Image</button>
+                <button class="btn-secondary" onclick="testRotateSample()">Use Sample</button>
+            </div>
+            <div class="result" id="result-rotate">No result yet</div>
+        </div>
+    </div>
+
+    <h2>2. Inline Mode (Cropper class)</h2>
+    <div class="demo-card" style="max-width:500px">
+        <h3>Embedded Cropper</h3>
+        <p>Cropper mounted directly into a container (no modal).</p>
+        <div class="inline-container" id="inline-container"></div>
+        <div style="display:flex;gap:8px">
+            <button class="btn-secondary" onclick="inlineLoadSample()">Load Sample</button>
+            <button class="btn-primary" onclick="inlineCrop()">Crop</button>
+            <button class="btn-secondary" onclick="inlineReset()">Reset</button>
+        </div>
+        <div class="result" id="result-inline">No result yet</div>
+    </div>
+
+    <h2>3. Event Log</h2>
+    <div class="log" id="log">Events will appear here...</div>
+
+    <script type="module">
+        import { Cropper, openCropper, CircleShape, RectangleShape, FreeShape } from '../cropper/src/index.js'
+
+        // Expose to global for onclick handlers
+        window.Cropper = Cropper
+        window.openCropper = openCropper
+
+        // ── Sample image generator ──────────────────────────
+        function createSampleImage(w, h) {
+            const canvas = document.createElement('canvas')
+            canvas.width = w
+            canvas.height = h
+            const ctx = canvas.getContext('2d')
+
+            // Gradient background
+            const grad = ctx.createLinearGradient(0, 0, w, h)
+            grad.addColorStop(0, '#4357b4')
+            grad.addColorStop(0.5, '#6a3fa0')
+            grad.addColorStop(1, '#b43f57')
+            ctx.fillStyle = grad
+            ctx.fillRect(0, 0, w, h)
+
+            // Grid lines
+            ctx.strokeStyle = 'rgba(255,255,255,0.15)'
+            ctx.lineWidth = 1
+            for (let x = 0; x <= w; x += 50) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke()
+            }
+            for (let y = 0; y <= h; y += 50) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke()
+            }
+
+            // Center circle
+            ctx.beginPath()
+            ctx.arc(w / 2, h / 2, Math.min(w, h) / 4, 0, Math.PI * 2)
+            ctx.fillStyle = 'rgba(255,255,255,0.2)'
+            ctx.fill()
+
+            // Text
+            ctx.fillStyle = '#fff'
+            ctx.font = 'bold 24px sans-serif'
+            ctx.textAlign = 'center'
+            ctx.textBaseline = 'middle'
+            ctx.fillText(`${w}×${h}`, w / 2, h / 2)
+
+            // Corner markers
+            ctx.fillStyle = '#ff0'
+            ctx.font = '12px monospace'
+            ctx.textAlign = 'left'
+            ctx.textBaseline = 'top'
+            ctx.fillText('TL', 8, 8)
+            ctx.textAlign = 'right'
+            ctx.fillText('TR', w - 8, 8)
+            ctx.textBaseline = 'bottom'
+            ctx.fillText('BR', w - 8, h - 8)
+            ctx.textAlign = 'left'
+            ctx.fillText('BL', 8, h - 8)
+
+            return new Promise(resolve => {
+                canvas.toBlob(blob => resolve(blob), 'image/png')
+            })
+        }
+        window.createSampleImage = createSampleImage
+
+        // ── Log helper ──────────────────────────────────────
+        const logEl = document.getElementById('log')
+        function log(event, data) {
+            const time = new Date().toLocaleTimeString()
+            const entry = document.createElement('div')
+            entry.className = 'entry'
+            const dataStr = data ? JSON.stringify(data, (k, v) => {
+                if (v instanceof Blob) return `Blob(${v.size}b, ${v.type})`
+                if (typeof v === 'number') return Math.round(v * 100) / 100
+                return v
+            }) : ''
+            entry.innerHTML = `<span class="time">${time}</span> <span class="event">${event}</span> <span class="data">${dataStr}</span>`
+            logEl.prepend(entry)
+        }
+        window.log = log
+
+        // ── Show result helper ──────────────────────────────
+        function showResult(containerId, blob) {
+            const el = document.getElementById(containerId)
+            if (!blob) {
+                el.textContent = 'Cancelled'
+                return
+            }
+            const url = URL.createObjectURL(blob)
+            const size = Math.round(blob.size / 1024)
+            el.innerHTML = `<img src="${url}" width="64" height="64"> <span>${blob.type} | ${size} KB</span>`
+        }
+        window.showResult = showResult
+
+        // ── Test: Circle (default) ──────────────────────────
+        document.getElementById('file-circle').addEventListener('change', async (e) => {
+            const file = e.target.files[0]
+            if (!file) return
+            log('circle:start', { name: file.name, size: file.size })
+            const blob = await openCropper(file, { title: 'Circle Crop' })
+            log('circle:result', blob ? { size: blob.size, type: blob.type } : null)
+            showResult('result-circle', blob)
+            e.target.value = ''
+        })
+
+        window.testCircleSample = async () => {
+            const sample = await createSampleImage(800, 600)
+            log('circle:sample', { size: sample.size })
+            const blob = await openCropper(sample, { title: 'Circle Crop (sample)' })
+            log('circle:result', blob ? { size: blob.size, type: blob.type } : null)
+            showResult('result-circle', blob)
+        }
+
+        // ── Test: Rectangle 16:9 ────────────────────────────
+        document.getElementById('file-rect').addEventListener('change', async (e) => {
+            const file = e.target.files[0]
+            if (!file) return
+            log('rect:start', { name: file.name })
+            const blob = await openCropper(file, {
+                title: 'Rectangle 16:9',
+                shape: { type: 'rectangle', aspectRatio: 16 / 9 },
+                output: { width: 800, height: 450 },
+            })
+            log('rect:result', blob ? { size: blob.size, type: blob.type } : null)
+            showResult('result-rect', blob)
+            e.target.value = ''
+        })
+
+        window.testRectSample = async () => {
+            const sample = await createSampleImage(800, 600)
+            const blob = await openCropper(sample, {
+                title: 'Rectangle 16:9 (sample)',
+                shape: { type: 'rectangle', aspectRatio: 16 / 9 },
+                output: { width: 800, height: 450 },
+            })
+            log('rect:result', blob ? { size: blob.size, type: blob.type } : null)
+            showResult('result-rect', blob)
+        }
+
+        // ── Test: Free ──────────────────────────────────────
+        document.getElementById('file-free').addEventListener('change', async (e) => {
+            const file = e.target.files[0]
+            if (!file) return
+            const blob = await openCropper(file, {
+                title: 'Free Crop',
+                shape: { type: 'free' },
+                output: { width: 600 },
+            })
+            log('free:result', blob ? { size: blob.size, type: blob.type } : null)
+            showResult('result-free', blob)
+            e.target.value = ''
+        })
+
+        window.testFreeSample = async () => {
+            const sample = await createSampleImage(640, 480)
+            const blob = await openCropper(sample, {
+                title: 'Free Crop (sample)',
+                shape: { type: 'free' },
+                output: { width: 600 },
+            })
+            log('free:result', blob ? { size: blob.size, type: blob.type } : null)
+            showResult('result-free', blob)
+        }
+
+        // ── Test: Circle + Rotation ─────────────────────────
+        document.getElementById('file-rotate').addEventListener('change', async (e) => {
+            const file = e.target.files[0]
+            if (!file) return
+            const blob = await openCropper(file, {
+                title: 'Circle + Rotation',
+                limits: { allowRotation: true },
+            })
+            log('rotate:result', blob ? { size: blob.size, type: blob.type } : null)
+            showResult('result-rotate', blob)
+            e.target.value = ''
+        })
+
+        window.testRotateSample = async () => {
+            const sample = await createSampleImage(600, 800)
+            const blob = await openCropper(sample, {
+                title: 'Circle + Rotation (sample)',
+                limits: { allowRotation: true },
+            })
+            log('rotate:result', blob ? { size: blob.size, type: blob.type } : null)
+            showResult('result-rotate', blob)
+        }
+
+        // ── Test: Inline Cropper ────────────────────────────
+        /** @type {Cropper | null} */
+        let inlineCropper = null
+
+        window.inlineLoadSample = async () => {
+            if (inlineCropper) {
+                inlineCropper.destroy()
+                inlineCropper = null
+            }
+            const container = document.getElementById('inline-container')
+            container.innerHTML = ''
+
+            const sample = await createSampleImage(800, 600)
+            inlineCropper = new Cropper({
+                source: sample,
+                container,
+                viewportSize: { width: 456, height: 300 },
+                shape: { type: 'circle' },
+                toolbar: false,
+            })
+
+            inlineCropper.on('ready', (payload) => {
+                log('inline:ready', payload)
+            })
+            inlineCropper.on('change', (payload) => {
+                log('inline:change', payload)
+            })
+            inlineCropper.on('destroy', () => {
+                log('inline:destroy', null)
+            })
+        }
+
+        window.inlineCrop = async () => {
+            if (!inlineCropper) { alert('Load a sample first'); return }
+            try {
+                const blob = await inlineCropper.crop()
+                log('inline:crop', { size: blob.size, type: blob.type })
+                showResult('result-inline', blob)
+            } catch (err) {
+                log('inline:error', { message: err.message })
+            }
+        }
+
+        window.inlineReset = () => {
+            if (inlineCropper) {
+                inlineCropper.reset()
+                log('inline:reset', null)
+            }
+        }
+
+        log('init', { status: 'Demo loaded' })
+    </script>
+</body>
+</html>

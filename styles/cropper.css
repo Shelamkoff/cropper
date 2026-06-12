@@ -1,0 +1,299 @@
+/* ─── Cropper Library Styles ─────────────────────────────── */
+/* CSS custom properties with fallbacks to project-wide oe-* vars */
+
+/* ── Variables ──────────────────────────────────────────── */
+
+/* Scoped variables — defined on both overlay (modal) and viewport (inline) */
+.oe-cropper-overlay,
+.oe-cropper-viewport {
+    --_overlay-bg: var(--oe-cropper-overlay-bg, rgba(0, 0, 0, 0.7));
+    --_dialog-bg: var(--oe-cropper-dialog-bg, var(--oe-card, #1a1a1a));
+    --_dialog-radius: var(--oe-cropper-dialog-radius, 12px);
+    --_text: var(--oe-cropper-text, var(--oe-text-1, #e5e5e5));
+    --_text-muted: var(--oe-cropper-text-muted, var(--oe-text-2, #aaa));
+    --_accent: var(--oe-cropper-accent, var(--oe-accent, #4357b4));
+    --_accent-hover: var(--oe-cropper-accent-hover, #5268c5);
+    --_border: var(--oe-cropper-border, var(--oe-border, #333));
+    --_surface: var(--oe-cropper-surface, var(--oe-surface-2, #252525));
+    --_mask-color: var(--oe-cropper-mask-color, rgba(0, 0, 0, 0.6));
+    --_viewport-bg: var(--oe-cropper-viewport-bg, #000);
+    --_btn-bg: var(--oe-cropper-btn-bg, transparent);
+    --_btn-hover: var(--oe-cropper-btn-hover, rgba(255, 255, 255, 0.1));
+}
+
+/* Light theme overrides — targets both overlay (modal) and viewport (inline) */
+.oe-theme-light .oe-cropper-overlay,
+.oe-cropper-overlay.oe-theme-light,
+.oe-theme-light .oe-cropper-viewport,
+.oe-cropper-viewport.oe-theme-light {
+    --_dialog-bg: var(--oe-card, #fff);
+    --_text: var(--oe-text-1, #1a1a1a);
+    --_text-muted: var(--oe-text-2, #666);
+    --_border: var(--oe-border, #ddd);
+    --_surface: var(--oe-surface-2, #f5f5f5);
+    --_mask-color: rgba(0, 0, 0, 0.5);
+    --_btn-hover: rgba(0, 0, 0, 0.08);
+}
+
+/* ── Overlay ────────────────────────────────────────────── */
+
+.oe-cropper-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 10001;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--_overlay-bg);
+    padding: 16px;
+}
+
+/* ── Dialog ─────────────────────────────────────────────── */
+
+.oe-cropper-dialog {
+    background: var(--_dialog-bg);
+    border-radius: var(--_dialog-radius);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 32px);
+    overflow: hidden;
+}
+
+/* ── Title ──────────────────────────────────────────────── */
+
+.oe-cropper-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--_text);
+    text-align: center;
+    padding: 0 0 4px;
+}
+
+/* ── Container (wraps viewport) ─────────────────────────── */
+
+.oe-cropper-container {
+    display: flex;
+    justify-content: center;
+}
+
+/* ── Viewport ───────────────────────────────────────────── */
+
+.oe-cropper-viewport {
+    position: relative;
+    overflow: hidden;
+    background: var(--_viewport-bg);
+    border-radius: 8px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+    outline: none;
+}
+
+.oe-cropper-viewport:active {
+    cursor: grabbing;
+}
+
+.oe-cropper-viewport:focus-visible {
+    outline: 2px solid var(--_accent);
+    outline-offset: 2px;
+}
+
+/* ── Image ──────────────────────────────────────────────── */
+
+.oe-cropper-img {
+    position: absolute;
+    top: 0;
+    left: 0;
+    max-width: none;
+    pointer-events: none;
+    will-change: transform;
+}
+
+/* ── Mask (shape overlays) ──────────────────────────────── */
+
+.oe-cropper-mask {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+/* Circle mask — radial gradient.
+   closest-side makes gradient radius = min(halfWidth, halfHeight),
+   matching CircleShape.getClipRegion which uses min(w,h)/2. */
+.oe-cropper-mask--circle {
+    background: radial-gradient(
+        circle closest-side at center,
+        transparent 99%,
+        var(--_mask-color) 100%
+    );
+}
+
+/* Rectangle mask — CSS mask with box cutout */
+.oe-cropper-mask--rect {
+    background: var(--_mask-color);
+    /* Clip-path with evenodd fill rule to create a transparent hole */
+    clip-path: polygon(evenodd,
+        /* Outer rectangle (full mask area) — clockwise */
+        0% 0%, 100% 0%, 100% 100%, 0% 100%, 0% 0%,
+        /* Inner rectangle (hole) — using CSS custom properties set by JS */
+        var(--crop-left) var(--crop-top),
+        var(--crop-left) calc(var(--crop-top) + var(--crop-height)),
+        calc(var(--crop-left) + var(--crop-width)) calc(var(--crop-top) + var(--crop-height)),
+        calc(var(--crop-left) + var(--crop-width)) var(--crop-top),
+        var(--crop-left) var(--crop-top)
+    );
+}
+
+/* Free mask — thin border only */
+.oe-cropper-mask--free {
+    border: 1px dashed rgba(255, 255, 255, 0.3);
+    box-sizing: border-box;
+}
+
+/* ── Toolbar ────────────────────────────────────────────── */
+
+.oe-cropper-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 4px 0;
+}
+
+.oe-cropper-toolbar__group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--_surface);
+    border-radius: 8px;
+    padding: 4px;
+}
+
+.oe-cropper-toolbar__btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: none;
+    border-radius: 6px;
+    background: var(--_btn-bg);
+    color: var(--_text-muted);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+    padding: 0;
+}
+
+.oe-cropper-toolbar__btn:hover {
+    background: var(--_btn-hover);
+    color: var(--_text);
+}
+
+.oe-cropper-toolbar__btn:active {
+    transform: scale(0.95);
+}
+
+/* Slider */
+.oe-cropper-toolbar__slider {
+    width: 100px;
+    height: 4px;
+    -webkit-appearance: none;
+    appearance: none;
+    background: var(--_border);
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+}
+
+.oe-cropper-toolbar__slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    background: var(--_accent);
+    border-radius: 50%;
+    cursor: pointer;
+    transition: transform 0.1s;
+}
+
+.oe-cropper-toolbar__slider::-webkit-slider-thumb:hover {
+    transform: scale(1.2);
+}
+
+.oe-cropper-toolbar__slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    background: var(--_accent);
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
+}
+
+/* ── Buttons ────────────────────────────────────────────── */
+
+.oe-cropper-btns {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    padding: 4px 0 0;
+}
+
+.oe-cropper-btn {
+    padding: 8px 20px;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s, transform 0.1s;
+}
+
+.oe-cropper-btn:active {
+    transform: scale(0.97);
+}
+
+.oe-cropper-btn--cancel {
+    background: var(--_surface);
+    color: var(--_text-muted);
+}
+
+.oe-cropper-btn--cancel:hover {
+    background: var(--_btn-hover);
+    color: var(--_text);
+}
+
+.oe-cropper-btn--confirm {
+    background: var(--_accent);
+    color: #fff;
+}
+
+.oe-cropper-btn--confirm:hover {
+    background: var(--_accent-hover);
+}
+
+/* ── Responsive ─────────────────────────────────────────── */
+
+@media (max-width: 480px) {
+    .oe-cropper-dialog {
+        padding: 12px;
+        gap: 8px;
+    }
+
+    .oe-cropper-toolbar__slider {
+        width: 80px;
+    }
+
+    .oe-cropper-btns {
+        flex-direction: column;
+    }
+
+    .oe-cropper-btn {
+        width: 100%;
+        text-align: center;
+    }
+}

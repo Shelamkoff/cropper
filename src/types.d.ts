@@ -1,0 +1,151 @@
+// ── Transform ──────────────────────────────────────────────
+
+export interface Transform {
+    /** Horizontal offset in viewport pixels */
+    x: number
+    /** Vertical offset in viewport pixels */
+    y: number
+    /** Zoom factor (1 = image fits viewport) */
+    scale: number
+    /** Rotation in degrees */
+    rotation: number
+}
+
+export interface TransformLimits {
+    minScale: number
+    maxScale: number
+    allowRotation: boolean
+}
+
+// ── Shape ──────────────────────────────────────────────────
+
+export type ShapeType = 'circle' | 'rectangle' | 'free'
+
+export interface ShapeConfig {
+    type: ShapeType
+    /** Width / height ratio, used by 'rectangle'. Default: 1 */
+    aspectRatio?: number
+}
+
+export interface ClipRegion {
+    type: 'circle' | 'rect'
+    /** Center X in viewport coordinates */
+    cx: number
+    /** Center Y in viewport coordinates */
+    cy: number
+    /** Half-width (for circle: radius) */
+    rx: number
+    /** Half-height (for circle: radius) */
+    ry: number
+}
+
+export interface IShapeStrategy {
+    /** Create the mask overlay element */
+    renderMask(viewportSize: Size): HTMLElement
+    /** Get the clip region in viewport coordinates */
+    getClipRegion(viewportSize: Size): ClipRegion
+    /** Update mask on viewport resize */
+    update(viewportSize: Size): void
+    /** Clean up DOM / listeners */
+    destroy(): void
+}
+
+// ── Interaction ────────────────────────────────────────────
+
+export interface InteractionContext {
+    getTransform(): Transform
+    setTransform(t: Transform): void
+    readonly viewportElement: HTMLElement
+    readonly viewportSize: Size
+    readonly imageSize: Size
+    readonly limits: TransformLimits
+}
+
+export interface IInteractionHandler {
+    attach(ctx: InteractionContext): void
+    detach(): void
+    enabled: boolean
+}
+
+// ── Output ─────────────────────────────────────────────────
+
+export type OutputFormat = 'image/webp' | 'image/png' | 'image/jpeg'
+
+export interface OutputConfig {
+    /** Output width in pixels. Default: 512 */
+    width: number
+    /** Output height in pixels. Default: same as width */
+    height?: number
+    /** Image format. Default: 'image/webp' */
+    format?: OutputFormat
+    /** Compression quality 0..1. Default: 0.85 */
+    quality?: number
+    /** Background fill for areas outside image. Default: '#000' */
+    fillColor?: string
+}
+
+// ── Locale ─────────────────────────────────────────────────
+
+export interface CropperLocale {
+    confirm: string
+    cancel: string
+    title: string
+    zoomIn: string
+    zoomOut: string
+    rotateLeft: string
+    rotateRight: string
+    reset: string
+}
+
+// ── Options ────────────────────────────────────────────────
+
+export interface Size {
+    width: number
+    height: number
+}
+
+export interface CropperOptions {
+    /** Image source */
+    source: File | Blob | string | HTMLImageElement
+    /** Container element to mount the cropper into */
+    container?: HTMLElement
+    /** Crop shape config. Default: { type: 'circle' } */
+    shape?: ShapeConfig
+    /** Output config. Default: { width: 512 } */
+    output?: OutputConfig
+    /** Transform limits. */
+    limits?: Partial<TransformLimits>
+    /** Initial transform override */
+    initialTransform?: Partial<Transform>
+    /** Viewport size in px or { width, height }. Default: 360 */
+    viewportSize?: number | Size
+    /** Show toolbar. Default: true */
+    toolbar?: boolean
+    /** Enabled built-in interactions. Default: ['drag', 'wheel', 'pinch', 'keyboard'] */
+    interactions?: Array<'drag' | 'wheel' | 'pinch' | 'keyboard'>
+    /** Custom shape strategy (overrides `shape`). Open/Closed principle. */
+    shapeStrategy?: IShapeStrategy
+    /** Additional custom interaction handlers. */
+    customInteractions?: IInteractionHandler[]
+    /** Theme. Default: 'dark' */
+    theme?: 'light' | 'dark'
+    /** i18n overrides */
+    locale?: Partial<CropperLocale>
+}
+
+export interface ModalOptions extends CropperOptions {
+    confirmText?: string
+    cancelText?: string
+    title?: string
+}
+
+// ── Events ─────────────────────────────────────────────────
+
+export type CropperEventMap = {
+    ready: [payload: { imageSize: Size }]
+    change: [payload: { transform: Transform }]
+    crop: [payload: { blob: Blob; transform: Transform }]
+    cancel: []
+    error: [payload: { error: Error }]
+    destroy: []
+}
