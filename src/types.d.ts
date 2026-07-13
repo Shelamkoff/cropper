@@ -104,23 +104,23 @@ export interface Size {
     height: number
 }
 
+export type CropperSource = File | Blob | string | HTMLImageElement
+
 export interface CropperOptions {
     /** Image source */
-    source: File | Blob | string | HTMLImageElement
+    source: CropperSource
     /** Container element to mount the cropper into */
     container?: HTMLElement
     /** Crop shape config. Default: { type: 'circle' } */
     shape?: ShapeConfig
     /** Output config. Default: { width: 512 } */
-    output?: OutputConfig
+    output?: Partial<OutputConfig>
     /** Transform limits. */
     limits?: Partial<TransformLimits>
     /** Initial transform override */
     initialTransform?: Partial<Transform>
     /** Viewport size in px or { width, height }. Default: 360 */
     viewportSize?: number | Size
-    /** Show toolbar. Default: true */
-    toolbar?: boolean
     /** Enabled built-in interactions. Default: ['drag', 'wheel', 'pinch', 'keyboard'] */
     interactions?: Array<'drag' | 'wheel' | 'pinch' | 'keyboard'>
     /** Custom shape strategy (overrides `shape`). Open/Closed principle. */
@@ -133,11 +133,17 @@ export interface CropperOptions {
     locale?: Partial<CropperLocale>
 }
 
-export interface ModalOptions extends CropperOptions {
+export type CropperDialogOptions = Omit<CropperOptions, 'source' | 'container'> & {
+    /** Show the owned dialog toolbar. Default: true */
+    toolbar?: boolean
     confirmText?: string
     cancelText?: string
     title?: string
+    /** Owner cancellation. Aborting resolves the dialog result with null. */
+    signal?: AbortSignal
 }
+
+export type CropperDialogState = 'idle' | 'open' | 'closed' | 'destroyed'
 
 // ── Events ─────────────────────────────────────────────────
 
@@ -145,7 +151,6 @@ export type CropperEventMap = {
     ready: [payload: { imageSize: Size }]
     change: [payload: { transform: Transform }]
     crop: [payload: { blob: Blob; transform: Transform }]
-    cancel: []
     error: [payload: { error: Error }]
     destroy: []
 }

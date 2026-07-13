@@ -1,5 +1,5 @@
-import type { ClipRegion, OutputConfig } from './types.d.ts'
-import type { TransformState } from './TransformState.d.ts'
+import type { ClipRegion, OutputConfig } from './types.js'
+import type { TransformState } from './TransformState.js'
 
 export class Renderer {
     render(params: {

@@ -12,31 +12,34 @@ export type {
     OutputConfig,
     CropperLocale,
     Size,
+    CropperSource,
     CropperOptions,
-    ModalOptions,
+    CropperDialogOptions,
+    CropperDialogState,
     CropperEventMap,
-} from './types.d.ts'
+} from './types.js'
 
 // Core
-export { Cropper } from './Cropper.d.ts'
-export { TransformState } from './TransformState.d.ts'
+export { Cropper } from './Cropper.js'
+export { TransformState } from './TransformState.js'
+export const cropperStylesUrl: string
 
-// Modal
-export { openCropper } from './ui/Modal.d.ts'
+// Owned modal controller
+export { CropperDialog } from './ui/CropperDialog.js'
 
 // Shapes
-export { CircleShape } from './shapes/CircleShape.d.ts'
-export { RectangleShape } from './shapes/RectangleShape.d.ts'
-export { FreeShape } from './shapes/FreeShape.d.ts'
+export { CircleShape } from './shapes/CircleShape.js'
+export { RectangleShape } from './shapes/RectangleShape.js'
+export { FreeShape } from './shapes/FreeShape.js'
 
 // Interactions
-export { DragHandler } from './interactions/DragHandler.d.ts'
-export { WheelZoomHandler } from './interactions/WheelZoomHandler.d.ts'
-export { PinchZoomHandler } from './interactions/PinchZoomHandler.d.ts'
-export { KeyboardHandler } from './interactions/KeyboardHandler.d.ts'
+export { DragHandler } from './interactions/DragHandler.js'
+export { WheelZoomHandler } from './interactions/WheelZoomHandler.js'
+export { PinchZoomHandler } from './interactions/PinchZoomHandler.js'
+export { KeyboardHandler } from './interactions/KeyboardHandler.js'
 
 // UI
-export { Toolbar } from './ui/Toolbar.d.ts'
+export { Toolbar } from './ui/Toolbar.js'
 
 // Renderer
-export { Renderer } from './Renderer.d.ts'
+export { Renderer } from './Renderer.js'

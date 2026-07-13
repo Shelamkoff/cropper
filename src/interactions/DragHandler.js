@@ -10,6 +10,7 @@ export class DragHandler {
     /** @type {number} */ #startY = 0
     /** @type {number} */ #startTx = 0
     /** @type {number} */ #startTy = 0
+    /** @type {number | null} */ #pointerId = null
     enabled = true
 
     // Bound listeners for cleanup
@@ -27,6 +28,7 @@ export class DragHandler {
      * @param {import('../types.d.ts').InteractionContext} ctx
      */
     attach(ctx) {
+        this.detach()
         this.#ctx = ctx
         const el = ctx.viewportElement
         el.addEventListener('pointerdown', this.#onDown)
@@ -38,18 +40,30 @@ export class DragHandler {
     detach() {
         if (!this.#ctx) return
         const el = this.#ctx.viewportElement
+        if (this.#pointerId !== null && el.hasPointerCapture?.(this.#pointerId)) {
+            el.releasePointerCapture(this.#pointerId)
+        }
         el.removeEventListener('pointerdown', this.#onDown)
         el.removeEventListener('pointermove', this.#onMove)
         el.removeEventListener('pointerup', this.#onUp)
         el.removeEventListener('pointercancel', this.#onUp)
         this.#ctx = null
         this.#dragging = false
+        this.#pointerId = null
     }
 
     /** @param {PointerEvent} e */
     #handleDown(e) {
         if (!this.enabled || !this.#ctx || e.button !== 0) return
+        if (e.pointerType === 'touch' && !e.isPrimary) {
+            // A second touch hands control to PinchZoomHandler. Leaving the
+            // primary drag active would make both handlers write transforms.
+            this.#cancelDrag()
+            return
+        }
+        if (this.#dragging) return
         this.#dragging = true
+        this.#pointerId = e.pointerId
         this.#startX = e.clientX
         this.#startY = e.clientY
         const t = this.#ctx.getTransform()
@@ -61,7 +75,7 @@ export class DragHandler {
 
     /** @param {PointerEvent} e */
     #handleMove(e) {
-        if (!this.#dragging || !this.#ctx) return
+        if (!this.#dragging || !this.#ctx || e.pointerId !== this.#pointerId) return
         const dx = e.clientX - this.#startX
         const dy = e.clientY - this.#startY
         const t = this.#ctx.getTransform()
@@ -74,7 +88,19 @@ export class DragHandler {
     }
 
     /** @param {PointerEvent} _e */
-    #handleUp(_e) {
+    #handleUp(e) {
+        if (e.pointerId !== this.#pointerId) return
+        this.#cancelDrag()
+    }
+
+    #cancelDrag() {
+        if (this.#ctx && this.#pointerId !== null) {
+            const el = this.#ctx.viewportElement
+            try {
+                if (el.hasPointerCapture?.(this.#pointerId)) el.releasePointerCapture(this.#pointerId)
+            } catch { /* capture may already be released */ }
+        }
         this.#dragging = false
+        this.#pointerId = null
     }
 }

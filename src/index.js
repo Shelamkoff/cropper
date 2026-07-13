@@ -1,9 +1,10 @@
 // Core
 export { Cropper } from './Cropper.js'
 export { TransformState } from './TransformState.js'
+export const cropperStylesUrl = new URL('../styles/cropper.css', import.meta.url).href
 
-// Modal convenience function
-export { openCropper } from './ui/Modal.js'
+// Owned modal controller
+export { CropperDialog } from './ui/CropperDialog.js'
 
 // Shapes (for custom composition)
 export { CircleShape } from './shapes/CircleShape.js'

@@ -17,6 +17,9 @@ export class WheelZoomHandler {
      */
     constructor(opts) {
         this.#zoomFactor = opts?.zoomFactor ?? 0.08
+        if (!Number.isFinite(this.#zoomFactor) || this.#zoomFactor <= 0 || this.#zoomFactor >= 1) {
+            throw new RangeError('zoomFactor must be between 0 and 1')
+        }
         this.#onWheel = this.#handleWheel.bind(this)
     }
 
@@ -24,6 +27,7 @@ export class WheelZoomHandler {
      * @param {import('../types.d.ts').InteractionContext} ctx
      */
     attach(ctx) {
+        this.detach()
         this.#ctx = ctx
         ctx.viewportElement.addEventListener('wheel', this.#onWheel, { passive: false })
     }

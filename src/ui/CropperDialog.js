@@ -1,0 +1,390 @@
+import { Cropper } from '../Cropper.js'
+import { Toolbar } from './Toolbar.js'
+import { clamp } from '../utils.js'
+
+/** @type {import('../types.d.ts').TransformLimits} */
+const DEFAULT_LIMITS = { minScale: 0.2, maxScale: 10, allowRotation: false }
+
+/** @type {CropperDialog[]} */
+const openDialogs = []
+
+let nextDialogId = 0
+
+/** @param {KeyboardEvent} event */
+function handleDocumentKeydown(event) {
+    const dialog = openDialogs[openDialogs.length - 1]
+    if (!dialog) return
+    if (event.key === 'Escape') {
+        dialog.cancel()
+        return
+    }
+    if (event.key !== 'Tab') return
+
+    const root = dialog.element.querySelector('.oe-cropper-dialog')
+    if (!root) return
+    const focusable = [...root.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+        .filter(element => !/** @type {HTMLElement} */ (element).hidden)
+    if (focusable.length === 0) {
+        event.preventDefault()
+        /** @type {HTMLElement} */ (root).focus({ preventScroll: true })
+        return
+    }
+
+    const first = /** @type {HTMLElement} */ (focusable[0])
+    const last = /** @type {HTMLElement} */ (focusable[focusable.length - 1])
+    const active = document.activeElement
+    if (event.shiftKey && (active === first || active === root || !root.contains(active))) {
+        event.preventDefault()
+        last.focus({ preventScroll: true })
+    } else if (!event.shiftKey && (active === last || !root.contains(active))) {
+        event.preventDefault()
+        first.focus({ preventScroll: true })
+    }
+}
+
+/** @param {CropperDialog} dialog */
+function registerOpenDialog(dialog) {
+    openDialogs.push(dialog)
+    if (openDialogs.length === 1) {
+        document.addEventListener('keydown', handleDocumentKeydown)
+    }
+}
+
+/**
+ * @param {CropperDialog} dialog
+ * @returns {boolean} whether the dialog was the top-most dialog
+ */
+function unregisterOpenDialog(dialog) {
+    const index = openDialogs.lastIndexOf(dialog)
+    if (index === -1) return false
+    const wasTop = index === openDialogs.length - 1
+    openDialogs.splice(index, 1)
+    if (openDialogs.length === 0) {
+        document.removeEventListener('keydown', handleDocumentKeydown)
+    }
+    return wasTop
+}
+
+/**
+ * Owned modal UI session for Cropper.
+ *
+ * Construction only creates detached UI state. `open()` owns image loading,
+ * mounting and global listeners, while `cancel()` and `destroy()` always
+ * settle `result` and release every owned resource.
+ */
+export class CropperDialog {
+    /** @type {import('../types.d.ts').CropperSource | null} */ #source
+    /** @type {import('../types.d.ts').CropperDialogOptions} */ #options
+    /** @type {HTMLElement} */ #overlay
+    /** @type {HTMLElement} */ #dialog
+    /** @type {HTMLElement} */ #cropperContainer
+    /** @type {HTMLButtonElement} */ #cancelButton
+    /** @type {HTMLButtonElement} */ #confirmButton
+    /** @type {Cropper | null} */ #cropper = null
+    /** @type {Toolbar | null} */ #toolbar = null
+    /** @type {(result: Blob | null) => void} */ #resolve
+    /** @type {import('../types.d.ts').CropperDialogState} */ #state = 'idle'
+    /** @type {boolean} */ #settled = false
+    /** @type {boolean} */ #confirming = false
+    /** @type {HTMLElement | null} */ #previousFocus = null
+    /** @type {AbortSignal | null} */ #signal = null
+    /** @type {(() => void) | null} */ #abortHandler = null
+    /** @type {AbortController} */ #listenerController = new AbortController()
+    /** @type {import('../types.d.ts').TransformLimits} */ #limits
+
+    /** @type {Promise<Blob | null>} */ result
+
+    /**
+     * @param {import('../types.d.ts').CropperSource} source
+     * @param {import('../types.d.ts').CropperDialogOptions} [opts]
+     */
+    constructor(source, opts = {}) {
+        this.#source = source
+        this.#options = { ...opts }
+        this.result = new Promise(resolve => { this.#resolve = resolve })
+
+        const limits = { ...DEFAULT_LIMITS, ...opts.limits }
+        if (!Number.isFinite(limits.minScale) || !Number.isFinite(limits.maxScale)
+            || limits.minScale <= 0 || limits.maxScale < limits.minScale) {
+            throw new RangeError('limits must satisfy 0 < minScale <= maxScale')
+        }
+        if (typeof limits.allowRotation !== 'boolean') {
+            throw new TypeError('limits.allowRotation must be a boolean')
+        }
+        this.#limits = limits
+        const dialogId = `oe-cropper-dialog-${++nextDialogId}`
+        const titleId = `${dialogId}-title`
+
+        this.#overlay = document.createElement('div')
+        this.#overlay.className = 'oe-cropper-overlay'
+        if (opts.theme === 'light') this.#overlay.classList.add('oe-theme-light')
+
+        this.#dialog = document.createElement('div')
+        this.#dialog.id = dialogId
+        this.#dialog.className = 'oe-cropper-dialog'
+        this.#dialog.setAttribute('role', 'dialog')
+        this.#dialog.setAttribute('aria-modal', 'true')
+        this.#dialog.tabIndex = -1
+
+        const titleText = opts.title ?? opts.locale?.title ?? 'Crop image'
+        if (titleText) {
+            const title = document.createElement('div')
+            title.id = titleId
+            title.className = 'oe-cropper-title'
+            title.textContent = titleText
+            this.#dialog.setAttribute('aria-labelledby', titleId)
+            this.#dialog.appendChild(title)
+        } else {
+            this.#dialog.setAttribute('aria-label', opts.locale?.title ?? 'Crop image')
+        }
+
+        this.#cropperContainer = document.createElement('div')
+        this.#cropperContainer.className = 'oe-cropper-container'
+        this.#dialog.appendChild(this.#cropperContainer)
+
+        if (opts.toolbar !== false) {
+            this.#toolbar = new Toolbar({ limits, locale: opts.locale })
+            this.#toolbar.onAction = (action, value) => this.#handleToolbarAction(action, value)
+            this.#toolbar.setDisabled(true)
+            this.#dialog.appendChild(this.#toolbar.element)
+        }
+
+        const buttons = document.createElement('div')
+        buttons.className = 'oe-cropper-btns'
+
+        this.#cancelButton = document.createElement('button')
+        this.#cancelButton.type = 'button'
+        this.#cancelButton.className = 'oe-cropper-btn oe-cropper-btn--cancel'
+        this.#cancelButton.textContent = opts.cancelText ?? opts.locale?.cancel ?? 'Cancel'
+        this.#cancelButton.addEventListener('click', () => this.cancel(), {
+            signal: this.#listenerController.signal,
+        })
+
+        this.#confirmButton = document.createElement('button')
+        this.#confirmButton.type = 'button'
+        this.#confirmButton.className = 'oe-cropper-btn oe-cropper-btn--confirm'
+        this.#confirmButton.textContent = opts.confirmText ?? opts.locale?.confirm ?? 'Apply'
+        this.#confirmButton.disabled = true
+        this.#confirmButton.addEventListener('click', () => { void this.#handleConfirm() }, {
+            signal: this.#listenerController.signal,
+        })
+
+        buttons.append(this.#cancelButton, this.#confirmButton)
+        this.#dialog.appendChild(buttons)
+        this.#overlay.appendChild(this.#dialog)
+
+        this.#overlay.addEventListener('click', event => {
+            if (event.target === this.#overlay) this.cancel()
+        }, { signal: this.#listenerController.signal })
+
+        if (opts.signal) {
+            this.#signal = opts.signal
+            this.#abortHandler = () => this.cancel()
+            if (opts.signal.aborted) {
+                this.cancel()
+            } else {
+                opts.signal.addEventListener('abort', this.#abortHandler, { once: true })
+            }
+        }
+    }
+
+    /** Detached or mounted overlay element. */
+    get element() { return this.#overlay }
+
+    /** Current lifecycle state. */
+    get state() { return this.#state }
+
+    /**
+     * Mount the dialog. Repeated calls while open are no-ops.
+     * @param {HTMLElement} [container]
+     * @returns {this}
+     */
+    open(container = document.body) {
+        if (this.#state === 'destroyed') {
+            throw new Error('CropperDialog is destroyed')
+        }
+        if (this.#state !== 'idle') return this
+
+        this.#previousFocus = document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null
+        container.appendChild(this.#overlay)
+        this.#state = 'open'
+        registerOpenDialog(this)
+
+        try {
+            this.#initializeCropper()
+        } catch (error) {
+            this.#finish(null, 'destroyed')
+            throw error
+        }
+
+        queueMicrotask(() => {
+            if (this.#state !== 'open') return
+            this.#dialog.focus({ preventScroll: true })
+        })
+        return this
+    }
+
+    #initializeCropper() {
+        const source = this.#source
+        if (source === null) throw new Error('CropperDialog source is unavailable')
+        const {
+            confirmText: _confirmText,
+            cancelText: _cancelText,
+            title: _title,
+            signal: _signal,
+            toolbar: _toolbar,
+            ...cropperOptions
+        } = this.#options
+        this.#cropper = new Cropper({
+            ...cropperOptions,
+            source,
+            container: this.#cropperContainer,
+        })
+        this.#source = null
+        this.#options = {}
+
+        const cropper = this.#cropper
+        cropper.once('ready', () => {
+            if (this.#cropper !== cropper || this.#state !== 'open' || this.#settled) return
+            this.#confirmButton.disabled = false
+            this.#toolbar?.setDisabled(false)
+            this.#toolbar?.updateScale(cropper.getTransform().scale)
+        })
+        cropper.once('error', () => {
+            if (this.#cropper === cropper && !this.#settled) this.#finish(null, 'closed')
+        })
+
+        if (this.#toolbar) {
+            cropper.on('change', ({ transform }) => {
+                this.#toolbar?.updateScale(transform.scale)
+            })
+        }
+    }
+
+    /** Cancel and resolve `result` with `null`. */
+    cancel() {
+        this.#finish(null, 'closed')
+    }
+
+    /**
+     * Release the session. If it is still pending, `result` resolves with null.
+     * Safe to call repeatedly and after normal completion.
+     */
+    destroy() {
+        if (this.#state === 'destroyed') return
+        if (this.#settled) {
+            this.#state = 'destroyed'
+            return
+        }
+        this.#finish(null, 'destroyed')
+    }
+
+    async #handleConfirm() {
+        if (!this.#cropper?.ready || this.#settled || this.#confirming) return
+        this.#confirming = true
+        this.#cancelButton.disabled = true
+        this.#confirmButton.disabled = true
+        try {
+            const blob = await this.#cropper.crop()
+            this.#finish(blob, 'closed')
+        } catch {
+            this.#finish(null, 'closed')
+        } finally {
+            this.#confirming = false
+            if (!this.#settled) {
+                this.#cancelButton.disabled = false
+                this.#confirmButton.disabled = false
+            }
+        }
+    }
+
+    /**
+     * @param {string} action
+     * @param {number} [value]
+     */
+    #handleToolbarAction(action, value) {
+        if (!this.#cropper || this.#settled) return
+
+        const transform = this.#cropper.getTransform()
+        const step = 0.1
+        const rotateStep = 15
+        const element = this.#cropper.element
+        const cx = element ? element.offsetWidth / 2 : 0
+        const cy = element ? element.offsetHeight / 2 : 0
+
+        switch (action) {
+            case 'zoomIn': {
+                const scale = clamp(transform.scale + step, this.#limits.minScale, this.#limits.maxScale)
+                const ratio = scale / transform.scale
+                this.#cropper.setTransform({ scale, x: cx - (cx - transform.x) * ratio, y: cy - (cy - transform.y) * ratio })
+                break
+            }
+            case 'zoomOut': {
+                const scale = clamp(transform.scale - step, this.#limits.minScale, this.#limits.maxScale)
+                const ratio = scale / transform.scale
+                this.#cropper.setTransform({ scale, x: cx - (cx - transform.x) * ratio, y: cy - (cy - transform.y) * ratio })
+                break
+            }
+            case 'zoom': {
+                if (value === undefined) break
+                const scale = clamp(value, this.#limits.minScale, this.#limits.maxScale)
+                const ratio = scale / transform.scale
+                this.#cropper.setTransform({ scale, x: cx - (cx - transform.x) * ratio, y: cy - (cy - transform.y) * ratio })
+                break
+            }
+            case 'rotateLeft':
+                this.#cropper.setTransform({ rotation: transform.rotation - rotateStep })
+                break
+            case 'rotateRight':
+                this.#cropper.setTransform({ rotation: transform.rotation + rotateStep })
+                break
+            case 'reset':
+                this.#cropper.reset()
+                break
+        }
+    }
+
+    /**
+     * @param {Blob | null} result
+     * @param {'closed' | 'destroyed'} finalState
+     */
+    #finish(result, finalState) {
+        if (this.#settled) return
+        this.#settled = true
+
+        const wasTop = unregisterOpenDialog(this)
+        this.#state = finalState
+
+        if (this.#signal && this.#abortHandler) {
+            this.#signal.removeEventListener('abort', this.#abortHandler)
+        }
+        this.#signal = null
+        this.#abortHandler = null
+        this.#listenerController.abort()
+
+        this.#cropper?.destroy()
+        this.#cropper = null
+        this.#source = null
+        this.#options = {}
+        this.#toolbar?.destroy()
+        this.#toolbar = null
+        this.#overlay.remove()
+
+        const previousFocus = this.#previousFocus
+        const nextDialog = openDialogs[openDialogs.length - 1]
+        const nextDialogFocus = nextDialog?.element.querySelector('.oe-cropper-dialog')
+        this.#previousFocus = null
+        const focusTarget = nextDialogFocus instanceof HTMLElement
+            ? nextDialogFocus
+            : previousFocus?.isConnected
+                ? previousFocus
+                : null
+        if (wasTop && focusTarget) {
+            queueMicrotask(() => focusTarget.focus({ preventScroll: true }))
+        }
+
+        this.#resolve(result)
+    }
+}

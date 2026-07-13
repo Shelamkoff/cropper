@@ -11,6 +11,7 @@ export class FreeShape {
      * @returns {HTMLElement}
      */
     renderMask(_viewportSize) {
+        this.destroy()
         this.#mask = document.createElement('div')
         this.#mask.className = 'oe-cropper-mask oe-cropper-mask--free'
         return this.#mask

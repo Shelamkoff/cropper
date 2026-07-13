@@ -1,4 +1,4 @@
-import type { IInteractionHandler, InteractionContext } from '../types.d.ts'
+import type { IInteractionHandler, InteractionContext } from '../types.js'
 
 export class KeyboardHandler implements IInteractionHandler {
     constructor(opts?: { panStep?: number; zoomStep?: number; rotateStep?: number })

@@ -1,4 +1,4 @@
-import { EventBus } from '../../event-bus/index.js'
+import { EventBus } from '@shelamkoff/event-bus'
 import { TransformState } from './TransformState.js'
 import { Viewport } from './Viewport.js'
 import { Renderer } from './Renderer.js'
@@ -9,7 +9,7 @@ import { DragHandler } from './interactions/DragHandler.js'
 import { WheelZoomHandler } from './interactions/WheelZoomHandler.js'
 import { PinchZoomHandler } from './interactions/PinchZoomHandler.js'
 import { KeyboardHandler } from './interactions/KeyboardHandler.js'
-import { loadImage, calcFitScale } from './utils.js'
+import { loadImage, calcFitScale, remapTransformForViewportResize } from './utils.js'
 
 /** @type {import('./types.d.ts').TransformLimits} */
 const DEFAULT_LIMITS = { minScale: 0.2, maxScale: 10, allowRotation: false }
@@ -18,6 +18,10 @@ const DEFAULT_LIMITS = { minScale: 0.2, maxScale: 10, allowRotation: false }
 const DEFAULT_OUTPUT = { width: 512, format: 'image/webp', quality: 0.85, fillColor: '#000' }
 
 const DEFAULT_INTERACTIONS = /** @type {const} */ (['drag', 'wheel', 'pinch', 'keyboard'])
+const SUPPORTED_INTERACTIONS = new Set(DEFAULT_INTERACTIONS)
+const SUPPORTED_OUTPUT_FORMATS = new Set(['image/webp', 'image/png', 'image/jpeg'])
+
+const isConfigObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /**
  * Cropper facade — the main public class.
@@ -28,7 +32,7 @@ export class Cropper {
     /** @type {Viewport | null} */ #viewport = null
     /** @type {TransformState} */ #state
     /** @type {TransformState} */ #initialState
-    /** @type {import('./types.d.ts').IShapeStrategy} */ #shape
+    /** @type {import('./types.d.ts').IShapeStrategy | null} */ #shape
     /** @type {import('./types.d.ts').IInteractionHandler[]} */ #handlers = []
     /** @type {Renderer} */ #renderer
     /** @type {HTMLImageElement | null} */ #image = null
@@ -37,6 +41,8 @@ export class Cropper {
     /** @type {import('./types.d.ts').OutputConfig} */ #outputConfig
     /** @type {{ width: number, height: number }} */ #viewportSize
     /** @type {(() => void) | null} */ #imageCleanup = null
+    /** @type {HTMLElement | null} */ #mountContainer = null
+    /** @type {AbortController} */ #loadController = new AbortController()
     /** @type {boolean} */ #destroyed = false
     /** @type {boolean} */ #ready = false
 
@@ -44,21 +50,98 @@ export class Cropper {
      * @param {import('./types.d.ts').CropperOptions} options
      */
     constructor(options) {
-        this.#options = options
+        if (!isConfigObject(options)) throw new TypeError('Cropper options must be an object')
+        const validSource = (typeof options.source === 'string' && options.source.trim() !== '')
+            || options.source instanceof Blob
+            || options.source instanceof HTMLImageElement
+        if (!validSource) throw new TypeError('Cropper requires a valid image source')
+        if (options.container !== undefined && !(options.container instanceof HTMLElement)) {
+            throw new TypeError('Cropper container must be an HTMLElement')
+        }
+        if (options.interactions !== undefined && !Array.isArray(options.interactions)) {
+            throw new TypeError('Cropper interactions must be an array')
+        }
+        if (options.customInteractions !== undefined && !Array.isArray(options.customInteractions)) {
+            throw new TypeError('Cropper customInteractions must be an array')
+        }
+        for (const name of options.interactions ?? []) {
+            if (!SUPPORTED_INTERACTIONS.has(name)) {
+                throw new TypeError(`Unsupported interaction: ${String(name)}`)
+            }
+        }
+        for (const handler of options.customInteractions ?? []) {
+            if (!handler || typeof handler.attach !== 'function' || typeof handler.detach !== 'function') {
+                throw new TypeError('Cropper custom interactions must implement attach() and detach()')
+            }
+        }
+        for (const key of ['shape', 'output', 'limits', 'initialTransform', 'locale']) {
+            if (options[key] !== undefined && !isConfigObject(options[key])) {
+                throw new TypeError(`Cropper ${key} must be an object`)
+            }
+        }
+        if (options.theme !== undefined && options.theme !== 'light' && options.theme !== 'dark') {
+            throw new TypeError('Cropper theme must be "light" or "dark"')
+        }
+        if (options.shapeStrategy && ['renderMask', 'getClipRegion', 'update', 'destroy']
+            .some(method => typeof options.shapeStrategy[method] !== 'function')) {
+            throw new TypeError('Cropper shapeStrategy does not implement IShapeStrategy')
+        }
+        this.#options = {
+            ...options,
+            viewportSize: typeof options.viewportSize === 'object' && options.viewportSize !== null
+                ? { ...options.viewportSize }
+                : options.viewportSize,
+            shape: options.shape ? { ...options.shape } : undefined,
+            output: options.output ? { ...options.output } : undefined,
+            limits: options.limits ? { ...options.limits } : undefined,
+            initialTransform: options.initialTransform ? { ...options.initialTransform } : undefined,
+            interactions: options.interactions ? [...options.interactions] : undefined,
+            customInteractions: options.customInteractions ? [...options.customInteractions] : undefined,
+            locale: options.locale ? { ...options.locale } : undefined,
+        }
+        this.#mountContainer = this.#options.container ?? null
         this.#events = new EventBus()
         this.#renderer = new Renderer()
         this.#state = new TransformState()
         this.#initialState = this.#state
 
         // Resolve viewport size
-        const vs = options.viewportSize ?? 360
+        const vs = this.#options.viewportSize ?? 360
         this.#viewportSize = typeof vs === 'number' ? { width: vs, height: vs } : vs
+        if (!Number.isFinite(this.#viewportSize.width) || !Number.isFinite(this.#viewportSize.height)
+            || this.#viewportSize.width <= 0 || this.#viewportSize.height <= 0) {
+            throw new RangeError('viewportSize width and height must be positive finite numbers')
+        }
 
         // Resolve limits
-        this.#limits = { ...DEFAULT_LIMITS, ...options.limits }
+        this.#limits = { ...DEFAULT_LIMITS, ...this.#options.limits }
+        if (!Number.isFinite(this.#limits.minScale) || !Number.isFinite(this.#limits.maxScale)
+            || this.#limits.minScale <= 0 || this.#limits.maxScale < this.#limits.minScale) {
+            throw new RangeError('limits must satisfy 0 < minScale <= maxScale')
+        }
+        if (typeof this.#limits.allowRotation !== 'boolean') {
+            throw new TypeError('limits.allowRotation must be a boolean')
+        }
 
         // Resolve output
-        this.#outputConfig = { ...DEFAULT_OUTPUT, ...options.output }
+        this.#outputConfig = { ...DEFAULT_OUTPUT, ...this.#options.output }
+        const outputHeight = this.#outputConfig.height ?? this.#outputConfig.width
+        if (!Number.isFinite(this.#outputConfig.width) || !Number.isFinite(outputHeight)
+            || !Number.isInteger(this.#outputConfig.width) || !Number.isInteger(outputHeight)
+            || this.#outputConfig.width <= 0 || outputHeight <= 0) {
+            throw new RangeError('output width and height must be positive integers')
+        }
+        if (!SUPPORTED_OUTPUT_FORMATS.has(this.#outputConfig.format ?? 'image/webp')) {
+            throw new TypeError('output format must be image/webp, image/png, or image/jpeg')
+        }
+        if (this.#outputConfig.quality !== undefined
+            && (!Number.isFinite(this.#outputConfig.quality)
+                || this.#outputConfig.quality < 0 || this.#outputConfig.quality > 1)) {
+            throw new RangeError('output quality must be between 0 and 1')
+        }
+        if (typeof this.#outputConfig.fillColor !== 'string' || this.#outputConfig.fillColor.trim() === '') {
+            throw new TypeError('output fillColor must be a non-empty string')
+        }
 
         // Resolve shape strategy
         this.#shape = this.#createShape()
@@ -69,7 +152,7 @@ export class Cropper {
 
     async #init() {
         try {
-            const { image, cleanup } = await loadImage(this.#options.source)
+            const { image, cleanup } = await loadImage(this.#options.source, this.#loadController.signal)
             if (this.#destroyed) { cleanup(); return }
 
             this.#image = image
@@ -91,7 +174,7 @@ export class Cropper {
                 scale: 1,
                 rotation: 0,
                 ...this.#options.initialTransform,
-            })
+            }).clamp(this.#limits)
             this.#state = this.#initialState
 
             // Create viewport
@@ -108,24 +191,60 @@ export class Cropper {
             }
 
             // Mount if container provided
-            if (this.#options.container) {
-                this.#viewport.mount(this.#options.container)
+            if (this.#mountContainer) {
+                this.#viewport.mount(this.#mountContainer)
             }
 
             // Handle viewport resize
             this.#viewport.onResize = (size) => {
+                const previousSize = this.#viewportSize
+                const imageSize = { width: image.naturalWidth, height: image.naturalHeight }
+                const previousFit = calcFitScale(imageSize, previousSize)
+                const nextFit = calcFitScale(imageSize, size)
+                const ratio = nextFit / previousFit
+
+                this.#state = this.#remapForResize(this.#state, previousSize, size, ratio)
+                this.#initialState = this.#remapForResize(this.#initialState, previousSize, size, ratio)
                 this.#viewportSize = size
-                this.#shape.update(size)
+                this.#viewport?.applyTransform(this.#state)
+                try {
+                    this.#shape?.update(size)
+                } catch (error) {
+                    this.#events.emit('error', {
+                        error: error instanceof Error ? error : new Error(String(error)),
+                    })
+                }
             }
 
             // Create and attach interaction handlers
             this.#attachInteractions()
+
+            // Runtime configuration is fully materialized at this point. Avoid
+            // retaining the original source and custom option objects forever
+            // when a long-lived consumer keeps the Cropper instance.
+            this.#options = { source: '' }
 
             this.#ready = true
             this.#events.emit('ready', {
                 imageSize: { width: image.naturalWidth, height: image.naturalHeight },
             })
         } catch (err) {
+            if (this.#destroyed || (err instanceof DOMException && err.name === 'AbortError')) return
+            for (let i = this.#handlers.length - 1; i >= 0; i--) {
+                try { this.#handlers[i].detach() } catch { /* initialization already failed */ }
+            }
+            this.#handlers = []
+            try {
+                if (this.#viewport) this.#viewport.destroy()
+                else this.#shape?.destroy()
+            } catch { /* initialization already failed */ }
+            this.#viewport = null
+            this.#shape = null
+            try { this.#imageCleanup?.() } catch { /* initialization already failed */ }
+            this.#imageCleanup = null
+            this.#image = null
+            this.#mountContainer = null
+            this.#options = { source: '' }
             this.#events.emit('error', {
                 error: err instanceof Error ? err : new Error(String(err)),
             })
@@ -133,7 +252,7 @@ export class Cropper {
     }
 
     #attachInteractions() {
-        const enabled = this.#options.interactions ?? [...DEFAULT_INTERACTIONS]
+        const enabled = new Set(this.#options.interactions ?? DEFAULT_INTERACTIONS)
 
         /** @type {Record<string, () => import('./types.d.ts').IInteractionHandler>} */
         const factories = {
@@ -143,21 +262,30 @@ export class Cropper {
             keyboard: () => new KeyboardHandler(),
         }
 
-        for (const name of enabled) {
-            const factory = factories[name]
-            if (factory) {
+        /** @type {import('./types.d.ts').IInteractionHandler[]} */
+        const attached = []
+        try {
+            for (const name of enabled) {
+                const factory = factories[name]
+                if (!factory) throw new TypeError(`Unsupported interaction: ${String(name)}`)
                 const handler = factory()
                 handler.attach(this.#createInteractionContext())
-                this.#handlers.push(handler)
+                attached.push(handler)
             }
-        }
 
-        // Custom handlers
-        if (this.#options.customInteractions) {
-            for (const handler of this.#options.customInteractions) {
-                handler.attach(this.#createInteractionContext())
-                this.#handlers.push(handler)
+            // Custom handlers
+            if (this.#options.customInteractions) {
+                for (const handler of this.#options.customInteractions) {
+                    handler.attach(this.#createInteractionContext())
+                    attached.push(handler)
+                }
             }
+            this.#handlers.push(...attached)
+        } catch (error) {
+            for (let i = attached.length - 1; i >= 0; i--) {
+                try { attached[i].detach() } catch { /* preserve the attach error */ }
+            }
+            throw error
         }
     }
 
@@ -191,8 +319,24 @@ export class Cropper {
             case 'circle': return new CircleShape()
             case 'rectangle': return new RectangleShape(config.aspectRatio)
             case 'free': return new FreeShape()
-            default: return new CircleShape()
+            default: throw new TypeError(`Unsupported crop shape: ${String(config.type)}`)
         }
+    }
+
+    /**
+     * Preserve the image point under the viewport centre when responsive layout
+     * changes the fitted coordinate system.
+     *
+     * @param {TransformState} state
+     * @param {{ width: number, height: number }} previousSize
+     * @param {{ width: number, height: number }} nextSize
+     * @param {number} fitRatio
+     * @returns {TransformState}
+     */
+    #remapForResize(state, previousSize, nextSize, fitRatio) {
+        return TransformState.from(remapTransformForViewportResize(
+            state.toPlain(), previousSize, nextSize, fitRatio,
+        )).clamp(this.#limits)
     }
 
     // ── Public API: Events ─────────────────────────────────
@@ -203,7 +347,10 @@ export class Cropper {
      * @param {(...args: import('./types.d.ts').CropperEventMap[E]) => void} handler
      * @returns {() => void}
      */
-    on(event, handler) { return this.#events.on(event, handler) }
+    on(event, handler) {
+        this.#assertAlive()
+        return this.#events.on(event, handler)
+    }
 
     /**
      * @template {keyof import('./types.d.ts').CropperEventMap} E
@@ -218,7 +365,10 @@ export class Cropper {
      * @param {(...args: import('./types.d.ts').CropperEventMap[E]) => void} handler
      * @returns {() => void}
      */
-    once(event, handler) { return this.#events.once(event, handler) }
+    once(event, handler) {
+        this.#assertAlive()
+        return this.#events.once(event, handler)
+    }
 
     // ── Public API: Transform ──────────────────────────────
 
@@ -235,6 +385,7 @@ export class Cropper {
      * @param {Partial<import('./types.d.ts').Transform>} partial
      */
     setTransform(partial) {
+        this.#assertAlive()
         const prev = this.#state
         const next = TransformState.from({ ...prev.toPlain(), ...partial }).clamp(this.#limits)
         if (next.equals(prev)) return
@@ -246,6 +397,7 @@ export class Cropper {
 
     /** Reset to the initial fit transform. */
     reset() {
+        this.#assertAlive()
         this.#state = this.#initialState
         this.#viewport?.applyTransform(this.#state)
         this.#events.emit('change', { transform: this.#state.toPlain() })
@@ -259,8 +411,10 @@ export class Cropper {
      * @returns {Promise<Blob>}
      */
     async crop() {
+        this.#assertAlive()
         if (!this.#image) throw new Error('Image not loaded')
 
+        if (!this.#shape) throw new Error('Cropper is destroyed')
         const clipRegion = this.#shape.getClipRegion(this.#viewportSize)
         const fitScale = this.#viewport?.fitScale ?? calcFitScale(
             { width: this.#image.naturalWidth, height: this.#image.naturalHeight },
@@ -293,7 +447,14 @@ export class Cropper {
      * @param {HTMLElement} container
      */
     mount(container) {
+        this.#assertAlive()
+        if (!(container instanceof HTMLElement)) throw new TypeError('container must be an HTMLElement')
+        this.#mountContainer = container
         this.#viewport?.mount(container)
+    }
+
+    #assertAlive() {
+        if (this.#destroyed) throw new Error('Cropper is destroyed')
     }
 
     // ── Public API: Lifecycle ──────────────────────────────
@@ -302,15 +463,37 @@ export class Cropper {
         if (this.#destroyed) return
         this.#destroyed = true
 
-        for (const handler of this.#handlers) handler.detach()
+        this.#loadController.abort()
+        this.#ready = false
+
+        for (let i = this.#handlers.length - 1; i >= 0; i--) {
+            try {
+                this.#handlers[i].detach()
+            } catch (error) {
+                console.error('Cropper: interaction failed to detach', error)
+            }
+        }
         this.#handlers = []
 
-        this.#viewport?.destroy()
-        this.#viewport = null
+        if (this.#viewport) {
+            try { this.#viewport.destroy() } catch (error) {
+                console.error('Cropper: viewport failed to destroy', error)
+            }
+            this.#viewport = null
+        } else {
+            try { this.#shape?.destroy() } catch (error) {
+                console.error('Cropper: shape failed to destroy', error)
+            }
+        }
+        this.#shape = null
 
-        this.#imageCleanup?.()
+        try { this.#imageCleanup?.() } catch (error) {
+            console.error('Cropper: image cleanup failed', error)
+        }
         this.#imageCleanup = null
         this.#image = null
+        this.#mountContainer = null
+        this.#options = { source: '' }
 
         this.#events.emit('destroy')
         this.#events.clear()

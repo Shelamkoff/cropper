@@ -17,6 +17,10 @@ export class TransformState {
      * @param {number} [rotation=0]
      */
     constructor(x = 0, y = 0, scale = 1, rotation = 0) {
+        if (![x, y, scale, rotation].every(Number.isFinite)) {
+            throw new TypeError('Transform values must be finite numbers')
+        }
+        if (scale <= 0) throw new RangeError('Transform scale must be greater than zero')
         this.#x = x
         this.#y = y
         this.#scale = scale

@@ -11,6 +11,7 @@ export class CircleShape {
      * @returns {HTMLElement}
      */
     renderMask(viewportSize) {
+        this.destroy()
         this.#mask = document.createElement('div')
         this.#mask.className = 'oe-cropper-mask oe-cropper-mask--circle'
         this.update(viewportSize)

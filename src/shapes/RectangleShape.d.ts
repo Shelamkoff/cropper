@@ -1,4 +1,4 @@
-import type { IShapeStrategy, ClipRegion, Size } from '../types.d.ts'
+import type { IShapeStrategy, ClipRegion, Size } from '../types.js'
 
 export class RectangleShape implements IShapeStrategy {
     constructor(aspectRatio?: number)

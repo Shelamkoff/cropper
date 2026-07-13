@@ -110,7 +110,7 @@
     <h1>Cropper Library Demo</h1>
     <p class="subtitle">Testing all shapes, interactions, and features</p>
 
-    <h2>1. Modal Mode (openCropper)</h2>
+    <h2>1. Modal Mode (CropperDialog)</h2>
     <div class="demo-grid">
         <!-- Circle crop -->
         <div class="demo-card">
@@ -178,11 +178,16 @@
     <div class="log" id="log">Events will appear here...</div>
 
     <script type="module">
-        import { Cropper, openCropper, CircleShape, RectangleShape, FreeShape } from '../cropper/src/index.js'
+        import { Cropper, CropperDialog, CircleShape, RectangleShape, FreeShape } from '../cropper/src/index.js'
 
         // Expose to global for onclick handlers
         window.Cropper = Cropper
-        window.openCropper = openCropper
+
+        async function runCropperDialog(source, options) {
+            const dialog = new CropperDialog(source, options)
+            dialog.open()
+            return dialog.result
+        }
 
         // ── Sample image generator ──────────────────────────
         function createSampleImage(w, h) {
@@ -275,7 +280,7 @@
             const file = e.target.files[0]
             if (!file) return
             log('circle:start', { name: file.name, size: file.size })
-            const blob = await openCropper(file, { title: 'Circle Crop' })
+            const blob = await runCropperDialog(file, { title: 'Circle Crop' })
             log('circle:result', blob ? { size: blob.size, type: blob.type } : null)
             showResult('result-circle', blob)
             e.target.value = ''
@@ -284,7 +289,7 @@
         window.testCircleSample = async () => {
             const sample = await createSampleImage(800, 600)
             log('circle:sample', { size: sample.size })
-            const blob = await openCropper(sample, { title: 'Circle Crop (sample)' })
+            const blob = await runCropperDialog(sample, { title: 'Circle Crop (sample)' })
             log('circle:result', blob ? { size: blob.size, type: blob.type } : null)
             showResult('result-circle', blob)
         }
@@ -294,7 +299,7 @@
             const file = e.target.files[0]
             if (!file) return
             log('rect:start', { name: file.name })
-            const blob = await openCropper(file, {
+            const blob = await runCropperDialog(file, {
                 title: 'Rectangle 16:9',
                 shape: { type: 'rectangle', aspectRatio: 16 / 9 },
                 output: { width: 800, height: 450 },
@@ -306,7 +311,7 @@
 
         window.testRectSample = async () => {
             const sample = await createSampleImage(800, 600)
-            const blob = await openCropper(sample, {
+            const blob = await runCropperDialog(sample, {
                 title: 'Rectangle 16:9 (sample)',
                 shape: { type: 'rectangle', aspectRatio: 16 / 9 },
                 output: { width: 800, height: 450 },
@@ -319,7 +324,7 @@
         document.getElementById('file-free').addEventListener('change', async (e) => {
             const file = e.target.files[0]
             if (!file) return
-            const blob = await openCropper(file, {
+            const blob = await runCropperDialog(file, {
                 title: 'Free Crop',
                 shape: { type: 'free' },
                 output: { width: 600 },
@@ -331,7 +336,7 @@
 
         window.testFreeSample = async () => {
             const sample = await createSampleImage(640, 480)
-            const blob = await openCropper(sample, {
+            const blob = await runCropperDialog(sample, {
                 title: 'Free Crop (sample)',
                 shape: { type: 'free' },
                 output: { width: 600 },
@@ -344,7 +349,7 @@
         document.getElementById('file-rotate').addEventListener('change', async (e) => {
             const file = e.target.files[0]
             if (!file) return
-            const blob = await openCropper(file, {
+            const blob = await runCropperDialog(file, {
                 title: 'Circle + Rotation',
                 limits: { allowRotation: true },
             })
@@ -355,7 +360,7 @@
 
         window.testRotateSample = async () => {
             const sample = await createSampleImage(600, 800)
-            const blob = await openCropper(sample, {
+            const blob = await runCropperDialog(sample, {
                 title: 'Circle + Rotation (sample)',
                 limits: { allowRotation: true },
             })

@@ -14,6 +14,7 @@ export class Viewport {
     /** @type {number} */ #fitScale
     /** @type {ResizeObserver | null} */ #resizeObserver = null
     /** @type {((size: { width: number, height: number }) => void) | null} */ #onResize = null
+    /** @type {boolean} */ #destroyed = false
 
     /**
      * @param {{
@@ -51,6 +52,7 @@ export class Viewport {
             const entry = entries[0]
             if (!entry) return
             const { width, height } = entry.contentRect
+            if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return
             if (width === this.#size.width && height === this.#size.height) return
             this.#size = { width, height }
             this.#fitScale = calcFitScale(this.#imageNaturalSize, this.#size)
@@ -108,8 +110,11 @@ export class Viewport {
     }
 
     destroy() {
+        if (this.#destroyed) return
+        this.#destroyed = true
         this.#resizeObserver?.disconnect()
         this.#resizeObserver = null
+        this.#onResize = null
         this.#shape.destroy()
         this.#el.remove()
     }

@@ -1,5 +1,5 @@
-import type { IShapeStrategy, Size } from './types.d.ts'
-import type { TransformState } from './TransformState.d.ts'
+import type { IShapeStrategy, Size } from './types.js'
+import type { TransformState } from './TransformState.js'
 
 export class Viewport {
     constructor(params: {

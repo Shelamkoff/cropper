@@ -1,4 +1,4 @@
-import type { IInteractionHandler, InteractionContext } from '../types.d.ts'
+import type { IInteractionHandler, InteractionContext } from '../types.js'
 
 export class WheelZoomHandler implements IInteractionHandler {
     constructor(opts?: { zoomFactor?: number })

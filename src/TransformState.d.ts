@@ -1,4 +1,4 @@
-import type { Transform, TransformLimits } from './types.d.ts'
+import type { Transform, TransformLimits } from './types.js'
 
 export class TransformState {
     constructor(x?: number, y?: number, scale?: number, rotation?: number)

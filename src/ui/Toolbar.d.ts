@@ -1,4 +1,4 @@
-import type { TransformLimits, CropperLocale } from '../types.d.ts'
+import type { TransformLimits, CropperLocale } from '../types.js'
 
 export class Toolbar {
     constructor(params: {
@@ -11,5 +11,6 @@ export class Toolbar {
     onAction: ((action: string, value?: number) => void) | null
 
     updateScale(scale: number): void
+    setDisabled(disabled: boolean): void
     destroy(): void
 }

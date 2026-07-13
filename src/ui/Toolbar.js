@@ -20,6 +20,8 @@ export class Toolbar {
     /** @type {HTMLInputElement} */ #slider
     /** @type {import('../types.d.ts').TransformLimits} */ #limits
     /** @type {Partial<import('../types.d.ts').CropperLocale>} */ #locale
+    /** @type {AbortController} */ #listenerController = new AbortController()
+    /** @type {boolean} */ #destroyed = false
 
     /** @type {((action: string, value?: number) => void) | null} */
     #onAction = null
@@ -31,6 +33,10 @@ export class Toolbar {
      * }} params
      */
     constructor({ limits, locale }) {
+        if (!limits || !Number.isFinite(limits.minScale) || !Number.isFinite(limits.maxScale)
+            || limits.minScale <= 0 || limits.maxScale < limits.minScale) {
+            throw new RangeError('limits must satisfy 0 < minScale <= maxScale')
+        }
         this.#limits = limits
         this.#locale = locale ?? {}
 
@@ -55,9 +61,10 @@ export class Toolbar {
         this.#slider.max = String(limits.maxScale)
         this.#slider.step = '0.01'
         this.#slider.value = '1'
+        this.#slider.setAttribute('aria-label', `${this.#t('zoomOut')} / ${this.#t('zoomIn')}`)
         this.#slider.addEventListener('input', () => {
             this.#onAction?.('zoom', parseFloat(this.#slider.value))
-        })
+        }, { signal: this.#listenerController.signal })
         zoomGroup.appendChild(this.#slider)
 
         const zoomInBtn = this.#createButton(
@@ -122,7 +129,18 @@ export class Toolbar {
         this.#slider.value = String(clamp(scale, this.#limits.minScale, this.#limits.maxScale))
     }
 
+    /** @param {boolean} disabled */
+    setDisabled(disabled) {
+        for (const control of this.#el.querySelectorAll('button, input')) {
+            /** @type {HTMLButtonElement | HTMLInputElement} */ (control).disabled = disabled
+        }
+    }
+
     destroy() {
+        if (this.#destroyed) return
+        this.#destroyed = true
+        this.#listenerController.abort()
+        this.#onAction = null
         this.#el.remove()
     }
 
@@ -155,7 +173,7 @@ export class Toolbar {
         btn.className = `oe-cropper-toolbar__btn ${className}`
         btn.title = title
         btn.setAttribute('aria-label', title)
-        btn.addEventListener('click', onClick)
+        btn.addEventListener('click', onClick, { signal: this.#listenerController.signal })
         return btn
     }
 }

@@ -2,7 +2,7 @@ import type {
     CropperOptions,
     CropperEventMap,
     Transform,
-} from './types.d.ts'
+} from './types.js'
 
 export class Cropper {
     constructor(options: CropperOptions)

@@ -34,22 +34,46 @@ export function radToDeg(rad) {
  * Load an image from a File, Blob, or URL string.
  *
  * @param {File | Blob | string | HTMLImageElement} source
+ * @param {AbortSignal} [signal]
  * @returns {Promise<{ image: HTMLImageElement, cleanup: () => void }>}
  */
-export function loadImage(source) {
+export function loadImage(source, signal) {
+    if (signal?.aborted) {
+        return Promise.reject(new DOMException('Image loading aborted', 'AbortError'))
+    }
+
     if (source instanceof HTMLImageElement) {
         if (source.complete && source.naturalWidth > 0) {
             return Promise.resolve({ image: source, cleanup() {} })
         }
         return new Promise((resolve, reject) => {
-            const onLoad = () => { unbind(); resolve({ image: source, cleanup() {} }) }
-            const onError = () => { unbind(); reject(new Error('Failed to load image')) }
+            let settled = false
+            const onLoad = () => {
+                if (settled) return
+                settled = true
+                unbind()
+                resolve({ image: source, cleanup() {} })
+            }
+            const onError = () => {
+                if (settled) return
+                settled = true
+                unbind()
+                reject(new Error('Failed to load image'))
+            }
+            const onAbort = () => {
+                if (settled) return
+                settled = true
+                unbind()
+                reject(new DOMException('Image loading aborted', 'AbortError'))
+            }
             const unbind = () => {
                 source.removeEventListener('load', onLoad)
                 source.removeEventListener('error', onError)
+                signal?.removeEventListener('abort', onAbort)
             }
             source.addEventListener('load', onLoad)
             source.addEventListener('error', onError)
+            signal?.addEventListener('abort', onAbort, { once: true })
         })
     }
 
@@ -57,15 +81,54 @@ export function loadImage(source) {
         const img = new Image()
         const isBlob = source instanceof Blob
         const url = isBlob ? URL.createObjectURL(source) : /** @type {string} */ (source)
-        const cleanup = () => { if (isBlob) URL.revokeObjectURL(url) }
+        let settled = false
+        let cleaned = false
+        const cleanup = () => {
+            if (cleaned) return
+            cleaned = true
+            if (isBlob) URL.revokeObjectURL(url)
+        }
+        const unbind = () => {
+            img.onload = null
+            img.onerror = null
+            signal?.removeEventListener('abort', onAbort)
+        }
+        const onAbort = () => {
+            if (settled) return
+            settled = true
+            unbind()
+            img.src = ''
+            cleanup()
+            reject(new DOMException('Image loading aborted', 'AbortError'))
+        }
 
-        img.onload = () => resolve({ image: img, cleanup })
-        img.onerror = () => { cleanup(); reject(new Error('Failed to load image')) }
+        img.onload = () => {
+            if (settled) return
+            settled = true
+            unbind()
+            resolve({ image: img, cleanup })
+        }
+        img.onerror = () => {
+            if (settled) return
+            settled = true
+            unbind()
+            cleanup()
+            reject(new Error('Failed to load image'))
+        }
 
         if (!isBlob && !url.startsWith('data:')) {
             img.crossOrigin = 'anonymous'
         }
+        signal?.addEventListener('abort', onAbort, { once: true })
         img.src = url
+        // Cached data/blob URLs may become complete synchronously without a
+        // later load task under virtual-time/headless scheduling.
+        if (img.complete) {
+            queueMicrotask(() => {
+                if (img.naturalWidth > 0) img.onload?.(new Event('load'))
+                else img.onerror?.(new Event('error'))
+            })
+        }
     })
 }
 
@@ -77,5 +140,30 @@ export function loadImage(source) {
  * @returns {number}
  */
 export function calcFitScale(imageSize, viewportSize) {
+    const dimensions = [imageSize.width, imageSize.height, viewportSize.width, viewportSize.height]
+    if (dimensions.some((value) => !Number.isFinite(value) || value <= 0)) {
+        throw new RangeError('Image and viewport dimensions must be positive finite numbers')
+    }
     return Math.min(viewportSize.width / imageSize.width, viewportSize.height / imageSize.height)
+}
+
+/**
+ * Remap a viewport-space transform when the fitted coordinate system changes.
+ * The image point under the viewport centre remains visually anchored.
+ *
+ * @param {import('./types.d.ts').Transform} transform
+ * @param {{ width: number, height: number }} previousSize
+ * @param {{ width: number, height: number }} nextSize
+ * @param {number} fitRatio
+ * @returns {import('./types.d.ts').Transform}
+ */
+export function remapTransformForViewportResize(transform, previousSize, nextSize, fitRatio) {
+    if (!Number.isFinite(fitRatio) || fitRatio <= 0) {
+        throw new RangeError('fitRatio must be a positive finite number')
+    }
+    return {
+        ...transform,
+        x: nextSize.width / 2 - (previousSize.width / 2 - transform.x) * fitRatio,
+        y: nextSize.height / 2 - (previousSize.height / 2 - transform.y) * fitRatio,
+    }
 }

@@ -21,6 +21,15 @@ export class KeyboardHandler {
         this.#panStep = opts?.panStep ?? 10
         this.#zoomStep = opts?.zoomStep ?? 0.1
         this.#rotateStep = opts?.rotateStep ?? 15
+        if (!Number.isFinite(this.#panStep) || this.#panStep < 0) {
+            throw new RangeError('panStep must be a non-negative finite number')
+        }
+        if (!Number.isFinite(this.#zoomStep) || this.#zoomStep <= 0) {
+            throw new RangeError('zoomStep must be a positive finite number')
+        }
+        if (!Number.isFinite(this.#rotateStep) || this.#rotateStep < 0) {
+            throw new RangeError('rotateStep must be a non-negative finite number')
+        }
         this.#onKeyDown = this.#handleKeyDown.bind(this)
     }
 
@@ -28,6 +37,7 @@ export class KeyboardHandler {
      * @param {import('../types.d.ts').InteractionContext} ctx
      */
     attach(ctx) {
+        this.detach()
         this.#ctx = ctx
         ctx.viewportElement.addEventListener('keydown', this.#onKeyDown)
     }

@@ -12,6 +12,9 @@ export class RectangleShape {
      * @param {number} [aspectRatio=1]  Width / height ratio
      */
     constructor(aspectRatio = 1) {
+        if (!Number.isFinite(aspectRatio) || aspectRatio <= 0) {
+            throw new RangeError('aspectRatio must be a positive finite number')
+        }
         this.#aspectRatio = aspectRatio
     }
 
@@ -20,6 +23,7 @@ export class RectangleShape {
      * @returns {HTMLElement}
      */
     renderMask(viewportSize) {
+        this.destroy()
         this.#mask = document.createElement('div')
         this.#mask.className = 'oe-cropper-mask oe-cropper-mask--rect'
         this.update(viewportSize)

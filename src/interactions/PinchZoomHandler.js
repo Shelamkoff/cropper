@@ -30,6 +30,7 @@ export class PinchZoomHandler {
      * @param {import('../types.d.ts').InteractionContext} ctx
      */
     attach(ctx) {
+        this.detach()
         this.#ctx = ctx
         const el = ctx.viewportElement
         el.addEventListener('touchstart', this.#onTouchStart, { passive: false })
@@ -60,6 +61,10 @@ export class PinchZoomHandler {
         const t2 = e.touches[1]
 
         this.#startDist = this.#distance(t1, t2)
+        if (this.#startDist <= 0) {
+            this.#active = false
+            return
+        }
         this.#startMid = this.#midpoint(t1, t2, rect)
 
         const t = this.#ctx.getTransform()
@@ -96,8 +101,12 @@ export class PinchZoomHandler {
         })
     }
 
-    /** @param {TouchEvent} _e */
-    #handleEnd(_e) {
+    /** @param {TouchEvent} e */
+    #handleEnd(e) {
+        if (e.touches.length >= 2) {
+            this.#handleStart(e)
+            return
+        }
         this.#active = false
     }
 

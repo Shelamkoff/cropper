@@ -1,4 +1,4 @@
-import type { IInteractionHandler, InteractionContext } from '../types.d.ts'
+import type { IInteractionHandler, InteractionContext } from '../types.js'
 
 export class DragHandler implements IInteractionHandler {
     enabled: boolean
