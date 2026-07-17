@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Cropper Library Demo</title>
-    <link rel="stylesheet" href="../cropper/styles/cropper.css">
+    <link rel="stylesheet" href="./styles/cropper.css">
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
         body {
@@ -106,7 +106,7 @@
         .log .data { color: #6a9955; }
     </style>
 </head>
-<body>
+<body data-status="running">
     <h1>Cropper Library Demo</h1>
     <p class="subtitle">Testing all shapes, interactions, and features</p>
 
@@ -177,8 +177,11 @@
     <h2>3. Event Log</h2>
     <div class="log" id="log">Events will appear here...</div>
 
+    <script type="importmap">
+      { "imports": { "@shelamkoff/event-bus": "../event-bus/index.js" } }
+    </script>
     <script type="module">
-        import { Cropper, CropperDialog, CircleShape, RectangleShape, FreeShape } from '../cropper/src/index.js'
+        import { Cropper, CropperDialog } from './src/index.js'
 
         // Expose to global for onclick handlers
         window.Cropper = Cropper
@@ -419,6 +422,7 @@
         }
 
         log('init', { status: 'Demo loaded' })
+        document.body.dataset.status = 'pass'
     </script>
 </body>
 </html>
