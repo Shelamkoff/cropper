@@ -1,8 +1,19 @@
 # @shelamkoff/cropper
 
-Framework-agnostic image cropper with an owned modal controller, immutable transform state, replaceable crop shapes and interactions, and canvas output. Version `1.0.0` is an ESM package for modern browsers.
+[![npm version](https://img.shields.io/npm/v/%40shelamkoff%2Fcropper)](https://www.npmjs.com/package/@shelamkoff/cropper)
+[![Live demo](https://img.shields.io/badge/demo-live-4357b4)](https://shelamkoff.github.io/cropper/)
+[![MIT license](https://img.shields.io/badge/license-MIT-2ea44f)](./LICENSE)
 
-[Русская версия](./README.ru.md)
+Framework-agnostic image cropper with modal and inline modes, immutable transform state, replaceable crop shapes and interactions, and configurable canvas output. Published as an ESM package for modern browsers.
+
+[Live demo](https://shelamkoff.github.io/cropper/) · [npm](https://www.npmjs.com/package/@shelamkoff/cropper) · [Русская версия](./README.ru.md)
+
+## Highlights
+
+- Ready-to-use modal dialog and embeddable inline cropper.
+- Circle, rectangle, and free crop shapes with extensible strategy contracts.
+- Drag, wheel and pinch zoom, rotation, keyboard controls, and touch input.
+- Configurable canvas output with explicit lifecycle and resource cleanup.
 
 ## Installation
 
@@ -142,7 +153,16 @@ Implement `IShapeStrategy` to supply a custom mask and clip region. Implement `I
 
 ## Demo
 
-Run `npm run demo` in this package, or `npm run demo:cropper` from the workspace root.
+[Open the live demo](https://shelamkoff.github.io/cropper/) to try modal and inline modes, every built-in crop shape, zoom, rotation, and canvas output.
+
+To run the same demo locally:
+
+```bash
+npm install
+npm run demo
+```
+
+Open `http://127.0.0.1:4173/demo.html`.
 
 ## Package entry points
 
