@@ -12,6 +12,7 @@ export class Viewport {
     /** @type {{ width: number, height: number }} */ #size
     /** @type {{ width: number, height: number }} */ #imageNaturalSize
     /** @type {number} */ #fitScale
+    /** @type {number | null} */ #renderedScale = null
     /** @type {ResizeObserver | null} */ #resizeObserver = null
     /** @type {((size: { width: number, height: number }) => void) | null} */ #onResize = null
     /** @type {boolean} */ #destroyed = false
@@ -39,8 +40,11 @@ export class Viewport {
         // Image element
         this.#imgEl = document.createElement('img')
         this.#imgEl.className = 'oe-cropper-img'
-        this.#imgEl.src = image.src
+        if (image.crossOrigin !== null) this.#imgEl.crossOrigin = image.crossOrigin
+        if (image.referrerPolicy) this.#imgEl.referrerPolicy = image.referrerPolicy
+        this.#imgEl.src = image.currentSrc || image.src
         this.#imgEl.draggable = false
+        this.#imgEl.style.transformOrigin = '0 0'
         this.#el.appendChild(this.#imgEl)
 
         // Shape mask
@@ -91,13 +95,14 @@ export class Viewport {
      * @param {import('./TransformState.js').TransformState} state
      */
     applyTransform(state) {
-        const w = this.#imageNaturalSize.width * this.#fitScale * state.scale
-        const h = this.#imageNaturalSize.height * this.#fitScale * state.scale
-        this.#imgEl.style.width = w + 'px'
-        this.#imgEl.style.height = h + 'px'
+        const scale = this.#fitScale * state.scale
+        if (scale !== this.#renderedScale) {
+            this.#imgEl.style.width = `${this.#imageNaturalSize.width * scale}px`
+            this.#imgEl.style.height = `${this.#imageNaturalSize.height * scale}px`
+            this.#renderedScale = scale
+        }
         this.#imgEl.style.transform =
             `translate(${state.x}px, ${state.y}px) rotate(${state.rotation}deg)`
-        this.#imgEl.style.transformOrigin = '0 0'
     }
 
     /**
@@ -115,7 +120,10 @@ export class Viewport {
         this.#resizeObserver?.disconnect()
         this.#resizeObserver = null
         this.#onResize = null
-        this.#shape.destroy()
-        this.#el.remove()
+        try {
+            this.#shape.destroy()
+        } finally {
+            this.#el.remove()
+        }
     }
 }

@@ -1,0 +1,27 @@
+import {
+  Cropper, CropperDialog, cropperStylesUrl,
+  type CropperOptions, type CropperDialogState, type Transform,
+} from '@shelamkoff/cropper'
+
+const source = new Image()
+const options: CropperOptions = {
+  source,
+  container: document.createElement('div'),
+  shape: { type: 'rectangle', aspectRatio: 16 / 9 },
+  output: { width: 640, height: 360, format: 'image/png' },
+}
+const cropper = new Cropper(options)
+cropper.once('ready', ({ imageSize }) => {
+  const width: number = imageSize.width
+  cropper.setTransform({ x: width / 2 })
+})
+cropper.on('crop', ({ blob, transform }) => {
+  const result: [Blob, Transform] = [blob, transform]
+  return result
+})
+await cropper.crop() satisfies Blob
+
+const dialog = new CropperDialog(source).open()
+dialog.state satisfies CropperDialogState
+await dialog.result satisfies Blob | null
+cropperStylesUrl satisfies string

@@ -102,6 +102,8 @@ cropper.destroy()
 
 `CropperDialog` принимает те же параметры, кроме `source` и `container`, а также `toolbar`, `confirmText`, `cancelText`, `title` и принадлежащий приложению `AbortSignal`.
 
+При прямоугольном экспорте круг размещается по центру и вписывается в меньшую сторону. Остальная область заполняется цветом `fillColor`.
+
 ## API экземпляров
 
 ### `Cropper`

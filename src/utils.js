@@ -31,7 +31,7 @@ export function radToDeg(rad) {
 }
 
 /**
- * Load an image from a File, Blob, or URL string.
+ * Load an image from a File, Blob, URL string, or existing image element.
  *
  * @param {File | Blob | string | HTMLImageElement} source
  * @param {AbortSignal} [signal]
@@ -43,8 +43,13 @@ export function loadImage(source, signal) {
     }
 
     if (source instanceof HTMLImageElement) {
-        if (source.complete && source.naturalWidth > 0) {
-            return Promise.resolve({ image: source, cleanup() {} })
+        if (source.complete) {
+            if (source.naturalWidth > 0) {
+                return Promise.resolve({ image: source, cleanup() {} })
+            }
+            // An empty element can still receive a source later. A completed
+            // request with a selected URL has already delivered its error.
+            if (source.currentSrc) return Promise.reject(new Error('Failed to load image'))
         }
         return new Promise((resolve, reject) => {
             let settled = false

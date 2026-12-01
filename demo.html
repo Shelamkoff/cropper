@@ -178,7 +178,7 @@
     <div class="log" id="log">Events will appear here...</div>
 
     <script type="importmap">
-      { "imports": { "@shelamkoff/event-bus": "https://cdn.jsdelivr.net/npm/@shelamkoff/event-bus@1.0.0/+esm" } }
+      { "imports": { "@shelamkoff/event-bus": "./assets/event-bus.js" } }
     </script>
     <script type="module">
         import { Cropper, CropperDialog } from './src/index.js'
@@ -260,21 +260,40 @@
                 if (typeof v === 'number') return Math.round(v * 100) / 100
                 return v
             }) : ''
-            entry.innerHTML = `<span class="time">${time}</span> <span class="event">${event}</span> <span class="data">${dataStr}</span>`
+            const fields = [['time', time], ['event', event], ['data', dataStr]].map(([className, text]) => {
+                const field = document.createElement('span')
+                field.className = className
+                field.textContent = text
+                return field
+            })
+            entry.append(fields[0], ' ', fields[1], ' ', fields[2])
             logEl.prepend(entry)
         }
         window.log = log
 
         // ── Show result helper ──────────────────────────────
+        const resultUrls = new Map()
         function showResult(containerId, blob) {
             const el = document.getElementById(containerId)
+            const previousUrl = resultUrls.get(containerId)
+            if (previousUrl) {
+                URL.revokeObjectURL(previousUrl)
+                resultUrls.delete(containerId)
+            }
             if (!blob) {
                 el.textContent = 'Cancelled'
                 return
             }
             const url = URL.createObjectURL(blob)
+            resultUrls.set(containerId, url)
+            const image = document.createElement('img')
+            image.src = url
+            image.width = image.height = 64
+            image.alt = 'Cropped image'
             const size = Math.round(blob.size / 1024)
-            el.innerHTML = `<img src="${url}" width="64" height="64"> <span>${blob.type} | ${size} KB</span>`
+            const details = document.createElement('span')
+            details.textContent = `${blob.type} | ${size} KB`
+            el.replaceChildren(image, ' ', details)
         }
         window.showResult = showResult
 

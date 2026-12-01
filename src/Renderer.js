@@ -70,43 +70,33 @@ export class Renderer {
         ctx.fillStyle = fillColor
         ctx.fillRect(0, 0, outW, outH)
 
-        // Scale factor from clip region to output
-        const scaleX = outW / (clipRegion.rx * 2)
-        const scaleY = outH / (clipRegion.ry * 2)
-
-        // Apply clip path
         ctx.save()
         try {
+            // Align the centre of the output with the centre of the preview.
+            ctx.translate(outW / 2, outH / 2)
             if (clipRegion.type === 'circle') {
+                const outputRadius = Math.min(outW, outH) / 2
                 ctx.beginPath()
-                ctx.arc(outW / 2, outH / 2, Math.min(outW, outH) / 2, 0, Math.PI * 2)
+                ctx.arc(0, 0, outputRadius, 0, Math.PI * 2)
                 ctx.clip()
+                const scale = outputRadius / Math.min(clipRegion.rx, clipRegion.ry)
+                ctx.scale(scale, scale)
+            } else {
+                ctx.scale(outW / (clipRegion.rx * 2), outH / (clipRegion.ry * 2))
             }
 
-        // Map viewport coordinates to output coordinates:
-        // Output origin corresponds to the top-left of the clip region
-            const clipLeft = clipRegion.cx - clipRegion.rx
-            const clipTop = clipRegion.cy - clipRegion.ry
-
-        // Image position in viewport coords
+            // Apply the viewport-to-output scale after rotating in viewport space.
             const imgW = image.naturalWidth * fitScale * transform.scale
             const imgH = image.naturalHeight * fitScale * transform.scale
-            const imgX = transform.x
-            const imgY = transform.y
-
-        // Transform image position to output coords
-            const outImgX = (imgX - clipLeft) * scaleX
-            const outImgY = (imgY - clipTop) * scaleY
-            const outImgW = imgW * scaleX
-            const outImgH = imgH * scaleY
-
+            const x = transform.x - clipRegion.cx
+            const y = transform.y - clipRegion.cy
             if (transform.rotation !== 0) {
                 // Rotate around image top-left to match CSS transform-origin: 0 0
-                ctx.translate(outImgX, outImgY)
+                ctx.translate(x, y)
                 ctx.rotate(degToRad(transform.rotation))
-                ctx.drawImage(image, 0, 0, outImgW, outImgH)
+                ctx.drawImage(image, 0, 0, imgW, imgH)
             } else {
-                ctx.drawImage(image, outImgX, outImgY, outImgW, outImgH)
+                ctx.drawImage(image, x, y, imgW, imgH)
             }
         } finally {
             ctx.restore()

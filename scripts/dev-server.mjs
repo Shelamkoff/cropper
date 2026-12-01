@@ -53,7 +53,10 @@ async function resolveRequestPath(requestUrl) {
 
   try {
     const info = await stat(candidate)
-    return info.isDirectory() ? join(candidate, 'index.html') : candidate
+    if (info.isFile()) return candidate
+    if (!info.isDirectory()) return null
+    const index = join(candidate, 'index.html')
+    return (await stat(index)).isFile() ? index : null
   } catch {
     return null
   }
@@ -89,7 +92,7 @@ server.on('error', error => {
 })
 
 server.listen(port, host, () => {
-  console.log(`Cropper demo: http://${host}:${port}${entryPath}`)
+  console.log(`Cropper demo: http://${host}:${server.address().port}${entryPath}`)
 })
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

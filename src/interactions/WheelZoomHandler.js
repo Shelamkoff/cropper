@@ -40,7 +40,7 @@ export class WheelZoomHandler {
 
     /** @param {WheelEvent} e */
     #handleWheel(e) {
-        if (!this.enabled || !this.#ctx) return
+        if (!this.enabled || !this.#ctx || e.deltaY === 0) return
         e.preventDefault()
 
         const t = this.#ctx.getTransform()

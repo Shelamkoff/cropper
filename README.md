@@ -102,6 +102,8 @@ Calling `crop()` before `ready` rejects with `Image not loaded`.
 
 `CropperDialog` accepts the same options except `source` and `container`, plus `toolbar`, `confirmText`, `cancelText`, `title`, and an owner-provided `AbortSignal`.
 
+In rectangular output, a circular crop fits the shorter side and is centered on the canvas. The surrounding area uses `fillColor`.
+
 ## Instance APIs
 
 ### `Cropper`

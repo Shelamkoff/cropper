@@ -177,26 +177,40 @@ export class Cropper {
             }).clamp(this.#limits)
             this.#state = this.#initialState
 
-            // Create viewport
-            this.#viewport = new Viewport({
-                image,
-                shape: this.#shape,
-                size: this.#viewportSize,
-            })
-            this.#viewport.applyTransform(this.#state)
+            // Transfer shape ownership to the viewport after its custom mask
+            // has finished installing. A callback can destroy us during setup.
+            const shape = this.#shape
+            this.#shape = null
+            let viewport
+            try {
+                viewport = new Viewport({ image, shape, size: this.#viewportSize })
+            } catch (error) {
+                try { shape.destroy() } catch { /* preserve the initialization error */ }
+                throw error
+            }
+            if (this.#destroyed) {
+                try { viewport.destroy() } catch (error) {
+                    console.error('Cropper: viewport failed to destroy', error)
+                }
+                return
+            }
+            this.#shape = shape
+            this.#viewport = viewport
+            viewport.applyTransform(this.#state)
 
             // Apply theme class
             if (this.#options.theme === 'light') {
-                this.#viewport.element.classList.add('oe-theme-light')
+                viewport.element.classList.add('oe-theme-light')
             }
 
             // Mount if container provided
             if (this.#mountContainer) {
-                this.#viewport.mount(this.#mountContainer)
+                viewport.mount(this.#mountContainer)
+                if (this.#destroyed) return
             }
 
             // Handle viewport resize
-            this.#viewport.onResize = (size) => {
+            viewport.onResize = (size) => {
                 const previousSize = this.#viewportSize
                 const imageSize = { width: image.naturalWidth, height: image.naturalHeight }
                 const previousFit = calcFitScale(imageSize, previousSize)
@@ -217,7 +231,8 @@ export class Cropper {
             }
 
             // Create and attach interaction handlers
-            this.#attachInteractions()
+            this.#attachInteractions(viewport.element)
+            if (this.#destroyed) return
 
             // Runtime configuration is fully materialized at this point. Avoid
             // retaining the original source and custom option objects forever
@@ -229,7 +244,7 @@ export class Cropper {
                 imageSize: { width: image.naturalWidth, height: image.naturalHeight },
             })
         } catch (err) {
-            if (this.#destroyed || (err instanceof DOMException && err.name === 'AbortError')) return
+            if (this.#destroyed) return
             for (let i = this.#handlers.length - 1; i >= 0; i--) {
                 try { this.#handlers[i].detach() } catch { /* initialization already failed */ }
             }
@@ -251,7 +266,8 @@ export class Cropper {
         }
     }
 
-    #attachInteractions() {
+    /** @param {HTMLElement} viewportElement */
+    #attachInteractions(viewportElement) {
         const enabled = new Set(this.#options.interactions ?? DEFAULT_INTERACTIONS)
 
         /** @type {Record<string, () => import('./types.d.ts').IInteractionHandler>} */
@@ -262,42 +278,39 @@ export class Cropper {
             keyboard: () => new KeyboardHandler(),
         }
 
-        /** @type {import('./types.d.ts').IInteractionHandler[]} */
-        const attached = []
-        try {
-            for (const name of enabled) {
-                const factory = factories[name]
-                if (!factory) throw new TypeError(`Unsupported interaction: ${String(name)}`)
-                const handler = factory()
-                handler.attach(this.#createInteractionContext())
-                attached.push(handler)
-            }
-
-            // Custom handlers
-            if (this.#options.customInteractions) {
-                for (const handler of this.#options.customInteractions) {
-                    handler.attach(this.#createInteractionContext())
-                    attached.push(handler)
+        const handlers = [
+            ...Array.from(enabled, name => factories[name]()),
+            ...(this.#options.customInteractions ?? []),
+        ]
+        for (const handler of handlers) {
+            let attached = false
+            try {
+                handler.attach(this.#createInteractionContext(viewportElement))
+                if (this.#destroyed) return
+                this.#handlers.push(handler)
+                attached = true
+            } finally {
+                // Attach can allocate resources before throwing or call destroy()
+                // and then continue running. Clean up after it returns in either case.
+                if (!attached) {
+                    try { handler.detach() } catch (error) {
+                        console.error('Cropper: interaction failed to detach', error)
+                    }
                 }
             }
-            this.#handlers.push(...attached)
-        } catch (error) {
-            for (let i = attached.length - 1; i >= 0; i--) {
-                try { attached[i].detach() } catch { /* preserve the attach error */ }
-            }
-            throw error
         }
     }
 
     /**
+     * @param {HTMLElement} viewportElement
      * @returns {import('./types.d.ts').InteractionContext}
      */
-    #createInteractionContext() {
+    #createInteractionContext(viewportElement) {
         const cropper = this
         return {
             getTransform: () => cropper.#state.toPlain(),
             setTransform: (t) => cropper.setTransform(t),
-            get viewportElement() { return cropper.#viewport?.element ?? document.createElement('div') },
+            get viewportElement() { return viewportElement },
             get viewportSize() { return cropper.#viewportSize },
             get imageSize() {
                 return cropper.#image
@@ -412,9 +425,10 @@ export class Cropper {
      */
     async crop() {
         this.#assertAlive()
-        if (!this.#image) throw new Error('Image not loaded')
+        if (!this.#ready || !this.#image) throw new Error('Image not loaded')
 
         if (!this.#shape) throw new Error('Cropper is destroyed')
+        const transform = this.#state
         const clipRegion = this.#shape.getClipRegion(this.#viewportSize)
         const fitScale = this.#viewport?.fitScale ?? calcFitScale(
             { width: this.#image.naturalWidth, height: this.#image.naturalHeight },
@@ -423,13 +437,13 @@ export class Cropper {
 
         const blob = await this.#renderer.render({
             image: this.#image,
-            transform: this.#state,
+            transform,
             clipRegion,
             fitScale,
             outputConfig: this.#outputConfig,
         })
 
-        this.#events.emit('crop', { blob, transform: this.#state.toPlain() })
+        this.#events.emit('crop', { blob, transform: transform.toPlain() })
         return blob
     }
 

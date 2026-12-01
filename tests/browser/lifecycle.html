@@ -4,11 +4,16 @@
   <meta charset="UTF-8">
   <title>CropperDialog lifecycle</title>
   <script type="importmap">
-    { "imports": { "@shelamkoff/event-bus": "../../../event-bus/index.js" } }
+    { "imports": { "@shelamkoff/event-bus": "../../node_modules/@shelamkoff/event-bus/dist/index.js" } }
   </script>
+  <link rel="stylesheet" href="../../styles/cropper.css">
 </head>
 <body data-status="running">
   <pre id="result">running</pre>
-  <script type="module" src="./lifecycle.js"></script>
+  <script type="module">
+    if (!new URLSearchParams(location.search).has('fixture')) {
+      await import('./lifecycle.js')
+    }
+  </script>
 </body>
 </html>

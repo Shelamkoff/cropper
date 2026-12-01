@@ -354,7 +354,16 @@ export class CropperDialog {
         if (this.#settled) return
         this.#settled = true
 
+        const previousFocus = this.#previousFocus
+        this.#previousFocus = null
         const wasTop = unregisterOpenDialog(this)
+        // A surviving dialog can have been opened from a control inside this
+        // one. Transfer its restoration target before removing that control.
+        for (const dialog of openDialogs) {
+            if (this.#overlay.contains(dialog.#previousFocus)) {
+                dialog.#previousFocus = previousFocus
+            }
+        }
         this.#state = finalState
 
         if (this.#signal && this.#abortHandler) {
@@ -372,10 +381,8 @@ export class CropperDialog {
         this.#toolbar = null
         this.#overlay.remove()
 
-        const previousFocus = this.#previousFocus
         const nextDialog = openDialogs[openDialogs.length - 1]
         const nextDialogFocus = nextDialog?.element.querySelector('.oe-cropper-dialog')
-        this.#previousFocus = null
         const focusTarget = nextDialogFocus instanceof HTMLElement
             ? nextDialogFocus
             : previousFocus?.isConnected
