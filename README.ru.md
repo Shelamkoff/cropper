@@ -174,3 +174,7 @@ npm run demo
 ## Лицензия
 
 MIT.
+
+### Same-origin iframe
+
+Передайте `ownerDocument: iframe.contentDocument` в `Cropper` или `CropperDialog`, чтобы использовать DOM и браузерные API iframe. Inline Cropper по умолчанию определяет документ по исходному контейнеру или элементу изображения. Для переноса в другой документ создайте новый экземпляр. Пользовательские стратегии фигур получают документ вторым аргументом `renderMask`.

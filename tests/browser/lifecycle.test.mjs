@@ -652,3 +652,69 @@ testInBrowser('CropperDialog keeps its full toolbar under strict Trusted Types C
         assert.equal(await dialog.count(), 0)
     } finally { await page.evaluate(() => window.strictCropperDialog.destroy()) }
 })
+
+
+testInBrowser('iframe croppers use their own DOM realm, modal stack, URLs and canvas', async page => {
+    const result = await page.evaluate(async () => {
+        const { Cropper, CropperDialog } = await import('/src/index.js')
+        const frames = [document.createElement('iframe'), document.createElement('iframe')]
+        document.body.append(...frames)
+        const [a, b] = frames.map(frame => frame.contentWindow)
+        const host = a.document.createElement('div')
+        a.document.body.append(host)
+        const canvas = a.document.createElement('canvas')
+        canvas.width = canvas.height = 64
+        canvas.getContext('2d').fillRect(0, 0, 64, 64)
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+        const file = new a.File([blob], 'image.png', { type: 'image/png' })
+        const urls = new Set()
+        const create = a.URL.createObjectURL.bind(a.URL)
+        const revoke = a.URL.revokeObjectURL.bind(a.URL)
+        a.URL.createObjectURL = source => {
+            const url = create(source)
+            urls.add(url)
+            return url
+        }
+        a.URL.revokeObjectURL = url => { urls.delete(url); revoke(url) }
+        const cropper = new Cropper({ source: file, container: host, viewportSize: 64,
+            output: { width: 32, format: 'image/png' } })
+        let first, second
+        try {
+            await new Promise((resolve, reject) => {
+                cropper.once('ready', resolve)
+                cropper.once('error', ({ error }) => reject(error))
+            })
+            const ownDom = cropper.element instanceof a.HTMLElement
+                && cropper.element.querySelector('img') instanceof a.HTMLImageElement
+                && cropper.element.querySelector('.oe-cropper-mask') instanceof a.HTMLElement
+            const output = await cropper.crop()
+            let rejectedMount = false
+            try { cropper.mount(b.document.body) } catch (error) { rejectedMount = error instanceof TypeError }
+            cropper.destroy()
+            const released = urls.size === 0
+
+            first = new CropperDialog(file, { ownerDocument: a.document })
+            second = new CropperDialog(canvas.toDataURL(), { ownerDocument: b.document })
+            first.open()
+            second.open()
+            const ownDialogs = first.element instanceof a.HTMLElement
+                && second.element instanceof b.HTMLElement
+                && first.element.querySelector('svg') instanceof a.SVGElement
+                && !document.querySelector('.oe-cropper-overlay')
+            a.document.dispatchEvent(new a.KeyboardEvent('keydown', { key: 'Escape' }))
+            const firstClosed = await first.result === null && second.state === 'open'
+            b.document.dispatchEvent(new b.KeyboardEvent('keydown', { key: 'Escape' }))
+            const secondClosed = await second.result === null
+            return { ownDom, cropped: output.size > 0 && output.type === 'image/png',
+                rejectedMount, released, ownDialogs, firstClosed, secondClosed,
+                allReleased: urls.size === 0 }
+        } finally {
+            cropper.destroy()
+            first?.destroy()
+            second?.destroy()
+            frames.forEach(frame => frame.remove())
+        }
+    })
+    assert.deepEqual(result, { ownDom: true, cropped: true, rejectedMount: true, released: true,
+        ownDialogs: true, firstClosed: true, secondClosed: true, allReleased: true })
+})

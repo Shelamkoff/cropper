@@ -9,7 +9,7 @@ import { DragHandler } from './interactions/DragHandler.js'
 import { WheelZoomHandler } from './interactions/WheelZoomHandler.js'
 import { PinchZoomHandler } from './interactions/PinchZoomHandler.js'
 import { KeyboardHandler } from './interactions/KeyboardHandler.js'
-import { loadImage, calcFitScale, remapTransformForViewportResize } from './utils.js'
+import { loadImage, calcFitScale, remapTransformForViewportResize, isBlob, isImageElement, isHTMLElement, resolveOwnerDocument } from './utils.js'
 
 /** @type {import('./types.d.ts').TransformLimits} */
 const DEFAULT_LIMITS = { minScale: 0.2, maxScale: 10, allowRotation: false }
@@ -42,7 +42,8 @@ export class Cropper {
     /** @type {{ width: number, height: number }} */ #viewportSize
     /** @type {(() => void) | null} */ #imageCleanup = null
     /** @type {HTMLElement | null} */ #mountContainer = null
-    /** @type {AbortController} */ #loadController = new AbortController()
+    /** @type {AbortController} */ #loadController
+    /** @type {Document | null} */ #ownerDocument
     /** @type {boolean} */ #destroyed = false
     /** @type {boolean} */ #ready = false
 
@@ -52,12 +53,11 @@ export class Cropper {
     constructor(options) {
         if (!isConfigObject(options)) throw new TypeError('Cropper options must be an object')
         const validSource = (typeof options.source === 'string' && options.source.trim() !== '')
-            || options.source instanceof Blob
-            || options.source instanceof HTMLImageElement
+            || isBlob(options.source)
+            || isImageElement(options.source)
         if (!validSource) throw new TypeError('Cropper requires a valid image source')
-        if (options.container !== undefined && !(options.container instanceof HTMLElement)) {
-            throw new TypeError('Cropper container must be an HTMLElement')
-        }
+        this.#ownerDocument = resolveOwnerDocument(options.ownerDocument, options.container, options.source)
+        this.#loadController = new this.#ownerDocument.defaultView.AbortController()
         if (options.interactions !== undefined && !Array.isArray(options.interactions)) {
             throw new TypeError('Cropper interactions must be an array')
         }
@@ -152,7 +152,7 @@ export class Cropper {
 
     async #init() {
         try {
-            const { image, cleanup } = await loadImage(this.#options.source, this.#loadController.signal)
+            const { image, cleanup } = await loadImage(this.#options.source, this.#loadController.signal, this.#ownerDocument)
             if (this.#destroyed) { cleanup(); return }
 
             this.#image = image
@@ -183,7 +183,7 @@ export class Cropper {
             this.#shape = null
             let viewport
             try {
-                viewport = new Viewport({ image, shape, size: this.#viewportSize })
+                viewport = new Viewport({ image, shape, size: this.#viewportSize, ownerDocument: this.#ownerDocument })
             } catch (error) {
                 try { shape.destroy() } catch { /* preserve the initialization error */ }
                 throw error
@@ -441,6 +441,7 @@ export class Cropper {
             clipRegion,
             fitScale,
             outputConfig: this.#outputConfig,
+            ownerDocument: this.#ownerDocument,
         })
 
         this.#events.emit('crop', { blob, transform: transform.toPlain() })
@@ -462,7 +463,9 @@ export class Cropper {
      */
     mount(container) {
         this.#assertAlive()
-        if (!(container instanceof HTMLElement)) throw new TypeError('container must be an HTMLElement')
+        if (!isHTMLElement(container) || container.ownerDocument !== this.#ownerDocument) {
+            throw new TypeError('container must be an HTMLElement in ownerDocument')
+        }
         this.#mountContainer = container
         this.#viewport?.mount(container)
     }
@@ -509,6 +512,7 @@ export class Cropper {
         this.#mountContainer = null
         this.#options = { source: '' }
 
+        this.#ownerDocument = null
         this.#events.emit('destroy')
         this.#events.clear()
     }

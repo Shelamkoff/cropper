@@ -10,7 +10,7 @@ export class FreeShape {
      * @param {{ width: number, height: number }} _viewportSize
      * @returns {HTMLElement}
      */
-    renderMask(_viewportSize) {
+    renderMask(_viewportSize, document = globalThis.document) {
         this.destroy()
         this.#mask = document.createElement('div')
         this.#mask.className = 'oe-cropper-mask oe-cropper-mask--free'

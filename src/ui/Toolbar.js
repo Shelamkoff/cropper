@@ -42,7 +42,7 @@ export class Toolbar {
     /** @type {HTMLInputElement} */ #slider
     /** @type {import('../types.d.ts').TransformLimits} */ #limits
     /** @type {Partial<import('../types.d.ts').CropperLocale>} */ #locale
-    /** @type {AbortController} */ #listenerController = new AbortController()
+    /** @type {AbortController} */ #listenerController
     /** @type {boolean} */ #destroyed = false
 
     /** @type {((action: string, value?: number) => void) | null} */
@@ -54,7 +54,9 @@ export class Toolbar {
      *   locale?: Partial<import('../types.d.ts').CropperLocale>,
      * }} params
      */
-    constructor({ limits, locale }) {
+    constructor({ limits, locale, ownerDocument = globalThis.document }) {
+        const document = ownerDocument
+        this.#listenerController = new document.defaultView.AbortController()
         if (!limits || !Number.isFinite(limits.minScale) || !Number.isFinite(limits.maxScale)
             || limits.minScale <= 0 || limits.maxScale < limits.minScale) {
             throw new RangeError('limits must satisfy 0 < minScale <= maxScale')
@@ -178,7 +180,7 @@ export class Toolbar {
      * @returns {HTMLElement}
      */
     #createGroup() {
-        const group = document.createElement('div')
+        const group = this.#el.ownerDocument.createElement('div')
         group.className = 'oe-cropper-toolbar__group'
         return group
     }
@@ -190,7 +192,7 @@ export class Toolbar {
      * @returns {HTMLButtonElement}
      */
     #createButton(title, className, onClick) {
-        const btn = document.createElement('button')
+        const btn = this.#el.ownerDocument.createElement('button')
         btn.type = 'button'
         btn.className = `oe-cropper-toolbar__btn ${className}`
         btn.title = title

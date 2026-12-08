@@ -8,5 +8,6 @@ export class Renderer {
         clipRegion: ClipRegion
         fitScale: number
         outputConfig: OutputConfig
+        ownerDocument?: Document
     }): Promise<Blob>
 }

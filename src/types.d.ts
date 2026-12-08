@@ -41,7 +41,7 @@ export interface ClipRegion {
 
 export interface IShapeStrategy {
     /** Create the mask overlay element */
-    renderMask(viewportSize: Size): HTMLElement
+    renderMask(viewportSize: Size, ownerDocument?: Document): HTMLElement
     /** Get the clip region in viewport coordinates */
     getClipRegion(viewportSize: Size): ClipRegion
     /** Update mask on viewport resize */
@@ -109,6 +109,8 @@ export type CropperSource = File | Blob | string | HTMLImageElement
 export interface CropperOptions {
     /** Image source */
     source: CropperSource
+    /** DOM realm for the instance; inferred from container or image when omitted. */
+    ownerDocument?: Document
     /** Container element to mount the cropper into */
     container?: HTMLElement
     /** Crop shape config. Default: { type: 'circle' } */

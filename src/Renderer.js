@@ -22,7 +22,7 @@ export class Renderer {
      * }} params
      * @returns {Promise<Blob>}
      */
-    async render({ image, transform, clipRegion, fitScale, outputConfig }) {
+    async render({ image, transform, clipRegion, fitScale, outputConfig, ownerDocument = image.ownerDocument }) {
         const outW = outputConfig.width
         const outH = outputConfig.height ?? outputConfig.width
         const format = outputConfig.format ?? 'image/webp'
@@ -60,7 +60,7 @@ export class Renderer {
             throw new TypeError('Invalid transform')
         }
 
-        const canvas = document.createElement('canvas')
+        const canvas = ownerDocument.createElement('canvas')
         canvas.width = outW
         canvas.height = outH
         const ctx = canvas.getContext('2d')

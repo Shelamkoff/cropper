@@ -30,6 +30,41 @@ export function radToDeg(rad) {
     return (rad * 180) / Math.PI
 }
 
+/** Validate native brands rather than relying on the importing window's constructors. */
+export function isBlob(value) {
+    try {
+        Object.getOwnPropertyDescriptor(Blob.prototype, 'size').get.call(value)
+        return true
+    } catch { return false }
+}
+
+export function isImageElement(value) {
+    try {
+        Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'naturalWidth').get.call(value)
+        return true
+    } catch { return false }
+}
+
+export function isHTMLElement(value) {
+    try {
+        Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'title').get.call(value)
+        return true
+    } catch { return false }
+}
+
+/** Resolve one live DOM realm for the complete lifetime of an instance. */
+export function resolveOwnerDocument(explicit, container, source) {
+    const doc = explicit ?? container?.ownerDocument
+        ?? (isImageElement(source) ? source.ownerDocument : globalThis.document)
+    if (!doc?.defaultView || doc.defaultView.document !== doc) {
+        throw new TypeError('Cropper requires an ownerDocument with an active window')
+    }
+    if (container !== undefined && (!isHTMLElement(container) || container.ownerDocument !== doc)) {
+        throw new TypeError('Cropper container must be an HTMLElement in ownerDocument')
+    }
+    return doc
+}
+
 /**
  * Load an image from a File, Blob, URL string, or existing image element.
  *
@@ -37,12 +72,13 @@ export function radToDeg(rad) {
  * @param {AbortSignal} [signal]
  * @returns {Promise<{ image: HTMLImageElement, cleanup: () => void }>}
  */
-export function loadImage(source, signal) {
+export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(undefined, undefined, source)) {
+    const view = ownerDocument.defaultView
     if (signal?.aborted) {
-        return Promise.reject(new DOMException('Image loading aborted', 'AbortError'))
+        return Promise.reject(new view.DOMException('Image loading aborted', 'AbortError'))
     }
 
-    if (source instanceof HTMLImageElement) {
+    if (isImageElement(source)) {
         if (source.complete) {
             if (source.naturalWidth > 0) {
                 return Promise.resolve({ image: source, cleanup() {} })
@@ -69,7 +105,7 @@ export function loadImage(source, signal) {
                 if (settled) return
                 settled = true
                 unbind()
-                reject(new DOMException('Image loading aborted', 'AbortError'))
+                reject(new view.DOMException('Image loading aborted', 'AbortError'))
             }
             const unbind = () => {
                 source.removeEventListener('load', onLoad)
@@ -83,15 +119,15 @@ export function loadImage(source, signal) {
     }
 
     return new Promise((resolve, reject) => {
-        const img = new Image()
-        const isBlob = source instanceof Blob
-        const url = isBlob ? URL.createObjectURL(source) : /** @type {string} */ (source)
+        const img = ownerDocument.createElement('img')
+        const ownsUrl = isBlob(source)
+        const url = ownsUrl ? view.URL.createObjectURL(source) : /** @type {string} */ (source)
         let settled = false
         let cleaned = false
         const cleanup = () => {
             if (cleaned) return
             cleaned = true
-            if (isBlob) URL.revokeObjectURL(url)
+            if (ownsUrl) view.URL.revokeObjectURL(url)
         }
         const unbind = () => {
             img.onload = null
@@ -104,7 +140,7 @@ export function loadImage(source, signal) {
             unbind()
             img.src = ''
             cleanup()
-            reject(new DOMException('Image loading aborted', 'AbortError'))
+            reject(new view.DOMException('Image loading aborted', 'AbortError'))
         }
 
         img.onload = () => {
@@ -121,7 +157,7 @@ export function loadImage(source, signal) {
             reject(new Error('Failed to load image'))
         }
 
-        if (!isBlob && !url.startsWith('data:')) {
+        if (!ownsUrl && !url.startsWith('data:')) {
             img.crossOrigin = 'anonymous'
         }
         signal?.addEventListener('abort', onAbort, { once: true })
@@ -130,8 +166,8 @@ export function loadImage(source, signal) {
         // later load task under virtual-time/headless scheduling.
         if (img.complete) {
             queueMicrotask(() => {
-                if (img.naturalWidth > 0) img.onload?.(new Event('load'))
-                else img.onerror?.(new Event('error'))
+                if (img.naturalWidth > 0) img.onload?.(new view.Event('load'))
+                else img.onerror?.(new view.Event('error'))
             })
         }
     })

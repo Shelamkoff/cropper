@@ -24,7 +24,8 @@ export class Viewport {
      *   size: { width: number, height: number },
      * }} params
      */
-    constructor({ image, shape, size }) {
+    constructor({ image, shape, size, ownerDocument = image.ownerDocument }) {
+        const document = ownerDocument
         this.#shape = shape
         this.#size = size
         this.#imageNaturalSize = { width: image.naturalWidth, height: image.naturalHeight }
@@ -48,11 +49,12 @@ export class Viewport {
         this.#el.appendChild(this.#imgEl)
 
         // Shape mask
-        this.#maskEl = shape.renderMask(size)
+        this.#maskEl = shape.renderMask(size, document)
         this.#el.appendChild(this.#maskEl)
 
         // Observe resize
-        this.#resizeObserver = new ResizeObserver((entries) => {
+        this.#resizeObserver = new document.defaultView.ResizeObserver((entries) => {
+            if (this.#destroyed) return
             const entry = entries[0]
             if (!entry) return
             const { width, height } = entry.contentRect
@@ -111,6 +113,9 @@ export class Viewport {
      * @param {HTMLElement} container
      */
     mount(container) {
+        if (container.ownerDocument !== this.#el.ownerDocument) {
+            throw new TypeError('Viewport cannot move to another document')
+        }
         container.appendChild(this.#el)
     }
 

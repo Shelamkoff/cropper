@@ -1,17 +1,17 @@
 import { Cropper } from '../Cropper.js'
 import { Toolbar } from './Toolbar.js'
-import { clamp } from '../utils.js'
+import { clamp, isHTMLElement, resolveOwnerDocument } from '../utils.js'
 
 /** @type {import('../types.d.ts').TransformLimits} */
 const DEFAULT_LIMITS = { minScale: 0.2, maxScale: 10, allowRotation: false }
 
-/** @type {CropperDialog[]} */
-const openDialogs = []
+/** @type {WeakMap<Document, { dialogs: CropperDialog[], handler: (event: KeyboardEvent) => void }>} */
+const dialogStates = new WeakMap()
 
 let nextDialogId = 0
 
 /** @param {KeyboardEvent} event */
-function handleDocumentKeydown(event) {
+function handleDocumentKeydown(event, document, openDialogs) {
     const dialog = openDialogs[openDialogs.length - 1]
     if (!dialog) return
     if (event.key === 'Escape') {
@@ -44,10 +44,16 @@ function handleDocumentKeydown(event) {
 
 /** @param {CropperDialog} dialog */
 function registerOpenDialog(dialog) {
-    openDialogs.push(dialog)
-    if (openDialogs.length === 1) {
-        document.addEventListener('keydown', handleDocumentKeydown)
+    const document = dialog.element.ownerDocument
+    let state = dialogStates.get(document)
+    if (!state) {
+        const dialogs = []
+        const handler = event => handleDocumentKeydown(event, document, dialogs)
+        state = { dialogs, handler }
+        dialogStates.set(document, state)
+        document.addEventListener('keydown', handler)
     }
+    state.dialogs.push(dialog)
 }
 
 /**
@@ -55,12 +61,17 @@ function registerOpenDialog(dialog) {
  * @returns {boolean} whether the dialog was the top-most dialog
  */
 function unregisterOpenDialog(dialog) {
+    const document = dialog.element.ownerDocument
+    const state = dialogStates.get(document)
+    if (!state) return false
+    const openDialogs = state.dialogs
     const index = openDialogs.lastIndexOf(dialog)
     if (index === -1) return false
     const wasTop = index === openDialogs.length - 1
     openDialogs.splice(index, 1)
     if (openDialogs.length === 0) {
-        document.removeEventListener('keydown', handleDocumentKeydown)
+        document.removeEventListener('keydown', state.handler)
+        dialogStates.delete(document)
     }
     return wasTop
 }
@@ -89,7 +100,7 @@ export class CropperDialog {
     /** @type {HTMLElement | null} */ #previousFocus = null
     /** @type {AbortSignal | null} */ #signal = null
     /** @type {(() => void) | null} */ #abortHandler = null
-    /** @type {AbortController} */ #listenerController = new AbortController()
+    /** @type {AbortController} */ #listenerController
     /** @type {import('../types.d.ts').TransformLimits} */ #limits
 
     /** @type {Promise<Blob | null>} */ result
@@ -99,8 +110,10 @@ export class CropperDialog {
      * @param {import('../types.d.ts').CropperDialogOptions} [opts]
      */
     constructor(source, opts = {}) {
+        const document = resolveOwnerDocument(opts.ownerDocument, undefined, source)
+        this.#listenerController = new document.defaultView.AbortController()
         this.#source = source
-        this.#options = { ...opts }
+        this.#options = { ...opts, ownerDocument: document }
         this.result = new Promise(resolve => { this.#resolve = resolve })
 
         const limits = { ...DEFAULT_LIMITS, ...opts.limits }
@@ -143,7 +156,7 @@ export class CropperDialog {
         this.#dialog.appendChild(this.#cropperContainer)
 
         if (opts.toolbar !== false) {
-            this.#toolbar = new Toolbar({ limits, locale: opts.locale })
+            this.#toolbar = new Toolbar({ limits, locale: opts.locale, ownerDocument: document })
             this.#toolbar.onAction = (action, value) => this.#handleToolbarAction(action, value)
             this.#toolbar.setDisabled(true)
             this.#dialog.appendChild(this.#toolbar.element)
@@ -199,13 +212,17 @@ export class CropperDialog {
      * @param {HTMLElement} [container]
      * @returns {this}
      */
-    open(container = document.body) {
+    open(container = this.#overlay.ownerDocument.body) {
         if (this.#state === 'destroyed') {
             throw new Error('CropperDialog is destroyed')
         }
         if (this.#state !== 'idle') return this
 
-        this.#previousFocus = document.activeElement instanceof HTMLElement
+        const document = this.#overlay.ownerDocument
+        if (!isHTMLElement(container) || container.ownerDocument !== document) {
+            throw new TypeError('CropperDialog container must be an HTMLElement in ownerDocument')
+        }
+        this.#previousFocus = isHTMLElement(document.activeElement)
             ? document.activeElement
             : null
         container.appendChild(this.#overlay)
@@ -220,7 +237,7 @@ export class CropperDialog {
         }
 
         queueMicrotask(() => {
-            if (this.#state !== 'open') return
+            if (this.#state !== 'open' || dialogStates.get(document)?.dialogs.at(-1) !== this) return
             this.#dialog.focus({ preventScroll: true })
         })
         return this
@@ -356,6 +373,8 @@ export class CropperDialog {
 
         const previousFocus = this.#previousFocus
         this.#previousFocus = null
+        const document = this.#overlay.ownerDocument
+        const openDialogs = dialogStates.get(document)?.dialogs ?? []
         const wasTop = unregisterOpenDialog(this)
         // A surviving dialog can have been opened from a control inside this
         // one. Transfer its restoration target before removing that control.
@@ -383,13 +402,17 @@ export class CropperDialog {
 
         const nextDialog = openDialogs[openDialogs.length - 1]
         const nextDialogFocus = nextDialog?.element.querySelector('.oe-cropper-dialog')
-        const focusTarget = nextDialogFocus instanceof HTMLElement
+        const focusTarget = isHTMLElement(nextDialogFocus)
             ? nextDialogFocus
             : previousFocus?.isConnected
                 ? previousFocus
                 : null
         if (wasTop && focusTarget) {
-            queueMicrotask(() => focusTarget.focus({ preventScroll: true }))
+            queueMicrotask(() => {
+                if (focusTarget.isConnected && dialogStates.get(document)?.dialogs.at(-1) === nextDialog) {
+                    focusTarget.focus({ preventScroll: true })
+                }
+            })
         }
 
         this.#resolve(result)

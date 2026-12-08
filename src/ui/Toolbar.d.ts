@@ -4,6 +4,7 @@ export class Toolbar {
     constructor(params: {
         limits: TransformLimits
         locale?: Partial<CropperLocale>
+        ownerDocument?: Document
     })
 
     readonly element: HTMLElement

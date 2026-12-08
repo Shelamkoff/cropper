@@ -6,6 +6,7 @@ export class Viewport {
         image: HTMLImageElement
         shape: IShapeStrategy
         size: Size
+        ownerDocument?: Document
     })
 
     readonly element: HTMLElement

@@ -174,3 +174,7 @@ Open `http://127.0.0.1:4173/demo.html`.
 ## License
 
 MIT.
+
+### Same-origin iframes
+
+Pass `ownerDocument: iframe.contentDocument` to `Cropper` or `CropperDialog` to use the iframe's DOM and browser APIs. Inline cropper instances infer the document from their initial container or image element when omitted. Mounting an existing instance into a different document is rejected; create a new instance instead. Custom shapes receive the owner document as the second `renderMask` argument.
