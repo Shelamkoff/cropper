@@ -610,3 +610,45 @@ testInBrowser('the preview displays the image selected by the source srcset', as
     })
     assert.deepEqual(result, { original: 20, preview: 20 })
 })
+
+testInBrowser('CropperDialog keeps its full toolbar under strict Trusted Types CSP', async page => {
+    await page.route('**/__trusted_cropper__', route => route.fulfill({
+        contentType: 'text/html',
+        headers: { 'Content-Security-Policy': "require-trusted-types-for 'script'; trusted-types 'none'" },
+        body: `<!doctype html><html><head>
+          <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/node_modules/@shelamkoff/event-bus/dist/index.js"}}</script>
+          <link rel="stylesheet" href="/styles/cropper.css">
+          </head><body></body></html>`,
+    }))
+    await page.goto(origin + '/__trusted_cropper__')
+    await page.evaluate(async () => {
+        let rejected = false
+        try { document.createElement('div').innerHTML = '<b>test</b>' }
+        catch (error) { rejected = error instanceof TypeError }
+        if (!rejected) throw new Error('Trusted Types fixture is not enforced')
+        const { CropperDialog } = await import('/src/index.js')
+        const source = document.createElement('canvas')
+        source.width = source.height = 128
+        const context = source.getContext('2d')
+        context.fillStyle = '#123456'
+        context.fillRect(0, 0, 128, 128)
+        const dialog = new CropperDialog(source.toDataURL(), { limits: { allowRotation: true } })
+        window.strictCropperDialog = dialog
+        dialog.open()
+    })
+    try {
+        const dialog = page.getByRole('dialog')
+        assert.equal(await dialog.locator('.oe-cropper-toolbar button svg').count(), 5)
+        await dialog.getByRole('button', { name: 'Zoom in', exact: true }).click()
+        await dialog.getByRole('button', { name: 'Rotate left', exact: true }).click()
+        await dialog.getByRole('button', { name: 'Reset', exact: true }).click()
+        await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+        const result = await page.evaluate(async () => {
+            const blob = await window.strictCropperDialog.result
+            return { size: blob?.size ?? 0, state: window.strictCropperDialog.state }
+        })
+        assert.ok(result.size > 0, 'strict document did not produce a cropped image')
+        assert.equal(result.state, 'closed')
+        assert.equal(await dialog.count(), 0)
+    } finally { await page.evaluate(() => window.strictCropperDialog.destroy()) }
+})

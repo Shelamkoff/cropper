@@ -12,6 +12,28 @@ const DEFAULT_LOCALE = {
     reset: 'Reset',
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+/** @param {HTMLButtonElement} button @param {Array<[string, boolean?]>} paths */
+function appendToolbarIcon(button, paths) {
+    const document = button.ownerDocument
+    const svg = document.createElementNS(SVG_NS, 'svg')
+    for (const [name, value] of Object.entries({
+        width: '16', height: '16', viewBox: '0 0 16 16', fill: 'none',
+        'aria-hidden': 'true', focusable: 'false',
+    })) svg.setAttribute(name, value)
+    for (const [d, rounded] of paths) {
+        const path = document.createElementNS(SVG_NS, 'path')
+        path.setAttribute('d', d)
+        path.setAttribute('stroke', 'currentColor')
+        path.setAttribute('stroke-width', '1.5')
+        path.setAttribute('stroke-linecap', 'round')
+        if (rounded) path.setAttribute('stroke-linejoin', 'round')
+        svg.appendChild(path)
+    }
+    button.appendChild(svg)
+}
+
 /**
  * Toolbar UI — zoom slider, zoom buttons, rotate buttons, reset button.
  */
@@ -51,7 +73,7 @@ export class Toolbar {
             'oe-cropper-toolbar__btn--zoom-out',
             () => this.#onAction?.('zoomOut'),
         )
-        zoomOutBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4 8h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
+        appendToolbarIcon(zoomOutBtn, [['M4 8h8']])
         zoomGroup.appendChild(zoomOutBtn)
 
         this.#slider = document.createElement('input')
@@ -72,7 +94,7 @@ export class Toolbar {
             'oe-cropper-toolbar__btn--zoom-in',
             () => this.#onAction?.('zoomIn'),
         )
-        zoomInBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 4v8M4 8h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
+        appendToolbarIcon(zoomInBtn, [['M8 4v8M4 8h8']])
         zoomGroup.appendChild(zoomInBtn)
 
         this.#el.appendChild(zoomGroup)
@@ -86,7 +108,7 @@ export class Toolbar {
                 'oe-cropper-toolbar__btn--rotate-left',
                 () => this.#onAction?.('rotateLeft'),
             )
-            rotateLeftBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 7a6 6 0 1 1 1.5 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M2 3v4h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+            appendToolbarIcon(rotateLeftBtn, [['M2 7a6 6 0 1 1 1.5 4'], ['M2 3v4h4', true]])
             rotateGroup.appendChild(rotateLeftBtn)
 
             const rotateRightBtn = this.#createButton(
@@ -94,7 +116,7 @@ export class Toolbar {
                 'oe-cropper-toolbar__btn--rotate-right',
                 () => this.#onAction?.('rotateRight'),
             )
-            rotateRightBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M14 7a6 6 0 1 0-1.5 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M14 3v4h-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+            appendToolbarIcon(rotateRightBtn, [['M14 7a6 6 0 1 0-1.5 4'], ['M14 3v4h-4', true]])
             rotateGroup.appendChild(rotateRightBtn)
 
             this.#el.appendChild(rotateGroup)
@@ -106,7 +128,7 @@ export class Toolbar {
             'oe-cropper-toolbar__btn--reset',
             () => this.#onAction?.('reset'),
         )
-        resetBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 2v5h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 10a5.5 5.5 0 1 0 1-5.5L2 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
+        appendToolbarIcon(resetBtn, [['M2 2v5h5', true], ['M3 10a5.5 5.5 0 1 0 1-5.5L2 7']])
         this.#el.appendChild(resetBtn)
     }
 
