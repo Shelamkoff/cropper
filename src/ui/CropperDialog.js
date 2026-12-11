@@ -95,7 +95,6 @@ export class CropperDialog {
     /** @type {Toolbar | null} */ #toolbar = null
     /** @type {(result: Blob | null) => void} */ #resolve
     /** @type {import('../types.d.ts').CropperDialogState} */ #state = 'idle'
-    /** @type {boolean} */ #opening = false
     /** @type {boolean} */ #settled = false
     /** @type {boolean} */ #confirming = false
     /** @type {HTMLElement | null} */ #previousFocus = null
@@ -217,7 +216,7 @@ export class CropperDialog {
         if (this.#state === 'destroyed') {
             throw new Error('CropperDialog is destroyed')
         }
-        if (this.#opening || this.#state !== 'idle') return this
+        if (this.#state !== 'idle') return this
 
         const document = this.#overlay.ownerDocument
         if (!isHTMLElement(container) || container.ownerDocument !== document) {
@@ -226,16 +225,18 @@ export class CropperDialog {
         this.#previousFocus = isHTMLElement(document.activeElement)
             ? document.activeElement
             : null
-        this.#opening = true
-        try {
-            container.appendChild(this.#overlay)
-        } finally {
-            this.#opening = false
-        }
-        // Connection callbacks can cancel or destroy the dialog synchronously.
-        if (this.#state !== 'idle') return this
+        // A connection callback can open another dialog or settle this one.
         this.#state = 'open'
         registerOpenDialog(this)
+        try {
+            container.appendChild(this.#overlay)
+        } catch (error) {
+            unregisterOpenDialog(this)
+            this.#previousFocus = null
+            this.#state = 'idle'
+            throw error
+        }
+        if (this.#state !== 'open') return this
 
         try {
             this.#initializeCropper()

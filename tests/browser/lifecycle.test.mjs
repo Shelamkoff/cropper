@@ -807,3 +807,39 @@ testInBrowser('a dialog opened again during connection keeps its first container
         removed: true,
     })
 })
+
+testInBrowser('a dialog opened by a connecting dialog receives focus and closes first', async page => {
+    await page.evaluate(async () => {
+        const { CropperDialog } = await import('/src/index.js')
+        const opener = document.body.appendChild(document.createElement('button'))
+        opener.focus()
+
+        const source = document.createElement('canvas').toDataURL()
+        const first = new CropperDialog(source)
+        const second = new CropperDialog(source)
+        customElements.define('cropper-open-second-on-connect', class extends HTMLElement {
+            connectedCallback() { second.open() }
+        })
+        first.element.append(document.createElement('cropper-open-second-on-connect'))
+        first.open()
+
+        window.readCropperStack = () => ({
+            first: first.state,
+            second: second.state,
+            focus: second.element.contains(document.activeElement) ? 'second'
+                : first.element.contains(document.activeElement) ? 'first'
+                    : document.activeElement === opener ? 'opener' : 'elsewhere',
+        })
+    })
+    const before = await page.evaluate(() => window.readCropperStack())
+    await page.keyboard.press('Escape')
+    const afterFirst = await page.evaluate(() => window.readCropperStack())
+    await page.keyboard.press('Escape')
+    const afterSecond = await page.evaluate(() => window.readCropperStack())
+
+    assert.deepEqual({ before, afterFirst, afterSecond }, {
+        before: { first: 'open', second: 'open', focus: 'second' },
+        afterFirst: { first: 'open', second: 'closed', focus: 'first' },
+        afterSecond: { first: 'closed', second: 'closed', focus: 'opener' },
+    })
+})
