@@ -719,7 +719,6 @@ testInBrowser('iframe croppers use their own DOM realm, modal stack, URLs and ca
         ownDialogs: true, firstClosed: true, secondClosed: true, allReleased: true })
 })
 
-
 testInBrowser('a dialog cancelled during connection leaves no modal session', async page => {
     const observation = await page.evaluate(async () => {
         const { CropperDialog } = await import('/src/index.js')
@@ -756,5 +755,55 @@ testInBrowser('a dialog cancelled during connection leaves no modal session', as
         state: 'closed',
         mounted: false,
         tabIntercepted: false,
+    })
+})
+
+testInBrowser('a dialog opened again during connection keeps its first container and restores focus', async page => {
+    const opening = await page.evaluate(async () => {
+        const { CropperDialog } = await import('/src/index.js')
+        const opener = document.body.appendChild(document.createElement('button'))
+        const firstContainer = document.body.appendChild(document.createElement('section'))
+        const secondContainer = document.body.appendChild(document.createElement('section'))
+        opener.focus()
+
+        const source = document.createElement('canvas').toDataURL()
+        const dialog = new CropperDialog(source)
+        let nestedCall = false
+        let nestedReturnedDialog = false
+        customElements.define('cropper-open-on-connect', class extends HTMLElement {
+            connectedCallback() {
+                if (nestedCall) return
+                nestedCall = true
+                this.focus()
+                nestedReturnedDialog = dialog.open(secondContainer) === dialog
+            }
+        })
+        const control = document.createElement('cropper-open-on-connect')
+        control.tabIndex = 0
+        dialog.element.append(control)
+
+        const returnedDialog = dialog.open(firstContainer) === dialog
+        window.finishNestedCropperCheck = async () => ({
+            result: await dialog.result,
+            state: dialog.state,
+            focusedOpener: document.activeElement === opener,
+            removed: !dialog.element.isConnected,
+        })
+        return {
+            returnedDialog,
+            nestedReturnedDialog,
+            firstContainerOwnsDialog: dialog.element.parentElement === firstContainer,
+        }
+    })
+    await page.keyboard.press('Escape')
+    const closing = await page.evaluate(() => window.finishNestedCropperCheck())
+    assert.deepEqual({ ...opening, ...closing }, {
+        returnedDialog: true,
+        nestedReturnedDialog: true,
+        firstContainerOwnsDialog: true,
+        result: null,
+        state: 'closed',
+        focusedOpener: true,
+        removed: true,
     })
 })
