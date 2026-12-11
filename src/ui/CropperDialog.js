@@ -226,6 +226,8 @@ export class CropperDialog {
             ? document.activeElement
             : null
         container.appendChild(this.#overlay)
+        // Connection callbacks can cancel or destroy the dialog synchronously.
+        if (this.#state !== 'idle') return this
         this.#state = 'open'
         registerOpenDialog(this)
 

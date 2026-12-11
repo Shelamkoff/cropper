@@ -718,3 +718,43 @@ testInBrowser('iframe croppers use their own DOM realm, modal stack, URLs and ca
     assert.deepEqual(result, { ownDom: true, cropped: true, rejectedMount: true, released: true,
         ownDialogs: true, firstClosed: true, secondClosed: true, allReleased: true })
 })
+
+
+testInBrowser('a dialog cancelled during connection leaves no modal session', async page => {
+    const observation = await page.evaluate(async () => {
+        const { CropperDialog } = await import('/src/index.js')
+        const source = document.createElement('canvas').toDataURL()
+        const dialog = new CropperDialog(source)
+        customElements.define('cropper-cancel-on-connect', class extends HTMLElement {
+            connectedCallback() { dialog.cancel() }
+        })
+        dialog.element.append(document.createElement('cropper-cancel-on-connect'))
+
+        let returnedDialog = false
+        let error = null
+        try {
+            returnedDialog = dialog.open() === dialog
+        } catch (failure) {
+            error = failure.message
+        }
+
+        const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+        document.dispatchEvent(tab)
+        return {
+            returnedDialog,
+            error,
+            result: await dialog.result,
+            state: dialog.state,
+            mounted: dialog.element.isConnected,
+            tabIntercepted: tab.defaultPrevented,
+        }
+    })
+    assert.deepEqual(observation, {
+        returnedDialog: true,
+        error: null,
+        result: null,
+        state: 'closed',
+        mounted: false,
+        tabIntercepted: false,
+    })
+})
