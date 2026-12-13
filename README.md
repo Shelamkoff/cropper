@@ -29,6 +29,8 @@ import '@shelamkoff/cropper/styles.css'
 
 `@shelamkoff/event-bus` is a runtime dependency. `cropperStylesUrl` is exported for hosts that inject a stylesheet link dynamically.
 
+In development, Vite resolves the CSS asset with `?url` even when dependencies are prebundled. For bundlers without `?url` support, use the standard ESM entry and import `@shelamkoff/cropper/styles.css` directly.
+
 ## Modal quick start
 
 `CropperDialog` owns its overlay, focus, buttons, cropper instance, and cleanup:

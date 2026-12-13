@@ -38,12 +38,9 @@ export class Viewport {
         this.#el.style.height = size.height + 'px'
         this.#el.setAttribute('tabindex', '0')
 
-        // Image element
-        this.#imgEl = document.createElement('img')
+        // Preview and export share the owned image, independent of the caller's element.
+        this.#imgEl = image
         this.#imgEl.className = 'oe-cropper-img'
-        if (image.crossOrigin !== null) this.#imgEl.crossOrigin = image.crossOrigin
-        if (image.referrerPolicy) this.#imgEl.referrerPolicy = image.referrerPolicy
-        this.#imgEl.src = image.currentSrc || image.src
         this.#imgEl.draggable = false
         this.#imgEl.style.transformOrigin = '0 0'
         this.#el.appendChild(this.#imgEl)

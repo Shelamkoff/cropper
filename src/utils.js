@@ -78,22 +78,18 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
         return Promise.reject(new view.DOMException('Image loading aborted', 'AbortError'))
     }
 
-    if (isImageElement(source)) {
-        if (source.complete) {
-            if (source.naturalWidth > 0) {
-                return Promise.resolve({ image: source, cleanup() {} })
-            }
-            // An empty element can still receive a source later. A completed
-            // request with a selected URL has already delivered its error.
-            if (source.currentSrc) return Promise.reject(new Error('Failed to load image'))
-        }
+    const element = isImageElement(source) ? source : null
+    if (element && (!element.complete || !element.naturalWidth)) {
+        // An empty element can still receive a source later. A completed
+        // request with a selected URL has already delivered its error.
+        if (element.complete && element.currentSrc) return Promise.reject(new Error('Failed to load image'))
         return new Promise((resolve, reject) => {
             let settled = false
             const onLoad = () => {
                 if (settled) return
                 settled = true
                 unbind()
-                resolve({ image: source, cleanup() {} })
+                resolve(loadImage(element, signal, ownerDocument))
             }
             const onError = () => {
                 if (settled) return
@@ -108,20 +104,38 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
                 reject(new view.DOMException('Image loading aborted', 'AbortError'))
             }
             const unbind = () => {
-                source.removeEventListener('load', onLoad)
-                source.removeEventListener('error', onError)
+                element.removeEventListener('load', onLoad)
+                element.removeEventListener('error', onError)
                 signal?.removeEventListener('abort', onAbort)
             }
-            source.addEventListener('load', onLoad)
-            source.addEventListener('error', onError)
+            element.addEventListener('load', onLoad)
+            element.addEventListener('error', onError)
             signal?.addEventListener('abort', onAbort, { once: true })
         })
+    }
+
+    // Decoded pixels can outlive a blob URL. Capture them before the caller
+    // can reuse the element, then let the ordinary Blob path own its URL.
+    if (element && (element.currentSrc || element.src).startsWith('blob:')) {
+        return new Promise((resolve, reject) => {
+            const canvas = ownerDocument.createElement('canvas')
+            canvas.width = element.naturalWidth
+            canvas.height = element.naturalHeight
+            const context = canvas.getContext('2d')
+            if (!context) throw new Error('Canvas 2D context not available')
+            context.drawImage(element, 0, 0, canvas.width, canvas.height)
+            canvas.toBlob(blob => {
+                if (blob) resolve(blob)
+                else reject(new Error('Failed to copy decoded image'))
+            })
+        }).then(blob => loadImage(blob, signal, ownerDocument))
     }
 
     return new Promise((resolve, reject) => {
         const img = ownerDocument.createElement('img')
         const ownsUrl = isBlob(source)
-        const url = ownsUrl ? view.URL.createObjectURL(source) : /** @type {string} */ (source)
+        const url = ownsUrl ? view.URL.createObjectURL(source)
+            : element ? element.currentSrc || element.src : /** @type {string} */ (source)
         let settled = false
         let cleaned = false
         const cleanup = () => {
@@ -157,7 +171,10 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
             reject(new Error('Failed to load image'))
         }
 
-        if (!ownsUrl && !url.startsWith('data:')) {
+        if (element) {
+            if (element.crossOrigin !== null) img.crossOrigin = element.crossOrigin
+            if (element.referrerPolicy) img.referrerPolicy = element.referrerPolicy
+        } else if (!ownsUrl && !url.startsWith('data:')) {
             img.crossOrigin = 'anonymous'
         }
         signal?.addEventListener('abort', onAbort, { once: true })

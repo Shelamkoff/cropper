@@ -4,6 +4,16 @@ const SUPPORTED_FORMATS = new Set(['image/webp', 'image/png', 'image/jpeg'])
 const MAX_DIMENSION = 16_384
 const MAX_PIXELS = 67_108_864
 
+/** Canvas silently ignores unsupported colors. Check against two distinct defaults. */
+export function setFillColor(ctx, color) {
+    ctx.fillStyle = '#000000'
+    ctx.fillStyle = color
+    if (ctx.fillStyle !== '#000000') return
+    ctx.fillStyle = '#ffffff'
+    ctx.fillStyle = color
+    if (ctx.fillStyle === '#ffffff') throw new TypeError('output fillColor must be a valid canvas color')
+}
+
 /**
  * Canvas-based crop renderer.
  * Produces the final cropped Blob by drawing the image
@@ -67,7 +77,7 @@ export class Renderer {
         if (!ctx) throw new Error('Canvas 2D context not available')
 
         // Background fill
-        ctx.fillStyle = fillColor
+        setFillColor(ctx, fillColor)
         ctx.fillRect(0, 0, outW, outH)
 
         ctx.save()

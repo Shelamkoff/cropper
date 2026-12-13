@@ -35,6 +35,7 @@ export class DragHandler {
         el.addEventListener('pointermove', this.#onMove)
         el.addEventListener('pointerup', this.#onUp)
         el.addEventListener('pointercancel', this.#onUp)
+        el.addEventListener('lostpointercapture', this.#onUp)
     }
 
     detach() {
@@ -47,6 +48,7 @@ export class DragHandler {
         el.removeEventListener('pointermove', this.#onMove)
         el.removeEventListener('pointerup', this.#onUp)
         el.removeEventListener('pointercancel', this.#onUp)
+        el.removeEventListener('lostpointercapture', this.#onUp)
         this.#ctx = null
         this.#dragging = false
         this.#pointerId = null
@@ -87,9 +89,10 @@ export class DragHandler {
         })
     }
 
-    /** @param {PointerEvent} _e */
+    /** @param {PointerEvent} e */
     #handleUp(e) {
         if (e.pointerId !== this.#pointerId) return
+        if (e.type === 'lostpointercapture' && e.target !== this.#ctx?.viewportElement) return
         this.#cancelDrag()
     }
 

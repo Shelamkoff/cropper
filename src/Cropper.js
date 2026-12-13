@@ -1,7 +1,7 @@
 import { EventBus } from '@shelamkoff/event-bus'
 import { TransformState } from './TransformState.js'
 import { Viewport } from './Viewport.js'
-import { Renderer } from './Renderer.js'
+import { Renderer, setFillColor } from './Renderer.js'
 import { CircleShape } from './shapes/CircleShape.js'
 import { RectangleShape } from './shapes/RectangleShape.js'
 import { FreeShape } from './shapes/FreeShape.js'
@@ -22,6 +22,18 @@ const SUPPORTED_INTERACTIONS = new Set(DEFAULT_INTERACTIONS)
 const SUPPORTED_OUTPUT_FORMATS = new Set(['image/webp', 'image/png', 'image/jpeg'])
 
 const isConfigObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * @param {string} message
+ * @param {unknown} error
+ */
+function reportCleanupError(message, error) {
+    try {
+        console.error(message, error)
+    } catch {
+        // A host logger must not interrupt cleanup.
+    }
+}
 
 /**
  * Cropper facade — the main public class.
@@ -141,6 +153,11 @@ export class Cropper {
         }
         if (typeof this.#outputConfig.fillColor !== 'string' || this.#outputConfig.fillColor.trim() === '') {
             throw new TypeError('output fillColor must be a non-empty string')
+        }
+        if (this.#outputConfig.fillColor !== DEFAULT_OUTPUT.fillColor) {
+            const probe = this.#ownerDocument.createElement('canvas').getContext('2d')
+            if (!probe) throw new Error('Canvas 2D context not available')
+            setFillColor(probe, this.#outputConfig.fillColor)
         }
 
         // Resolve shape strategy
@@ -294,7 +311,7 @@ export class Cropper {
                 // and then continue running. Clean up after it returns in either case.
                 if (!attached) {
                     try { handler.detach() } catch (error) {
-                        console.error('Cropper: interaction failed to detach', error)
+                        reportCleanupError('Cropper: interaction failed to detach', error)
                     }
                 }
             }
@@ -411,6 +428,7 @@ export class Cropper {
     /** Reset to the initial fit transform. */
     reset() {
         this.#assertAlive()
+        if (this.#state.equals(this.#initialState)) return
         this.#state = this.#initialState
         this.#viewport?.applyTransform(this.#state)
         this.#events.emit('change', { transform: this.#state.toPlain() })
@@ -429,20 +447,27 @@ export class Cropper {
 
         if (!this.#shape) throw new Error('Cropper is destroyed')
         const transform = this.#state
-        const clipRegion = this.#shape.getClipRegion(this.#viewportSize)
-        const fitScale = this.#viewport?.fitScale ?? calcFitScale(
-            { width: this.#image.naturalWidth, height: this.#image.naturalHeight },
-            this.#viewportSize,
-        )
+        let blob
+        try {
+            const clipRegion = this.#shape.getClipRegion(this.#viewportSize)
+            const fitScale = this.#viewport?.fitScale ?? calcFitScale(
+                { width: this.#image.naturalWidth, height: this.#image.naturalHeight },
+                this.#viewportSize,
+            )
 
-        const blob = await this.#renderer.render({
-            image: this.#image,
-            transform,
-            clipRegion,
-            fitScale,
-            outputConfig: this.#outputConfig,
-            ownerDocument: this.#ownerDocument,
-        })
+            blob = await this.#renderer.render({
+                image: this.#image,
+                transform,
+                clipRegion,
+                fitScale,
+                outputConfig: this.#outputConfig,
+                ownerDocument: this.#ownerDocument,
+            })
+        } catch (cause) {
+            const error = cause instanceof Error ? cause : new Error(String(cause))
+            if (!this.#destroyed) this.#events.emit('error', { error })
+            throw error
+        }
 
         this.#events.emit('crop', { blob, transform: transform.toPlain() })
         return blob
@@ -487,25 +512,25 @@ export class Cropper {
             try {
                 this.#handlers[i].detach()
             } catch (error) {
-                console.error('Cropper: interaction failed to detach', error)
+                reportCleanupError('Cropper: interaction failed to detach', error)
             }
         }
         this.#handlers = []
 
         if (this.#viewport) {
             try { this.#viewport.destroy() } catch (error) {
-                console.error('Cropper: viewport failed to destroy', error)
+                reportCleanupError('Cropper: viewport failed to destroy', error)
             }
             this.#viewport = null
         } else {
             try { this.#shape?.destroy() } catch (error) {
-                console.error('Cropper: shape failed to destroy', error)
+                reportCleanupError('Cropper: shape failed to destroy', error)
             }
         }
         this.#shape = null
 
         try { this.#imageCleanup?.() } catch (error) {
-            console.error('Cropper: image cleanup failed', error)
+            reportCleanupError('Cropper: image cleanup failed', error)
         }
         this.#imageCleanup = null
         this.#image = null

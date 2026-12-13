@@ -125,8 +125,8 @@ testInBrowser('the demo logs an uploaded file name literally', async page => {
     assert.equal(JSON.parse(data).name, name)
 })
 
-async function mountInteractiveCropper(page) {
-    await page.evaluate(async () => {
+async function mountInteractiveCropper(page, output) {
+    await page.evaluate(async output => {
         const { Cropper } = await import('/src/index.js')
         const source = document.createElement('canvas')
         source.width = source.height = 100
@@ -134,7 +134,7 @@ async function mountInteractiveCropper(page) {
         container.id = 'interactive-cropper'
         document.body.append(container)
         const cropper = new Cropper({
-            source: source.toDataURL(), container, viewportSize: 100,
+            source: source.toDataURL(), container, viewportSize: 100, output,
             limits: { allowRotation: true },
         })
         await new Promise((resolve, reject) => {
@@ -142,9 +142,28 @@ async function mountInteractiveCropper(page) {
             cropper.once('error', ({ error }) => reject(error))
         })
         window.interactiveCropper = cropper
-    })
+    }, output)
     return page.locator('#interactive-cropper .oe-cropper-viewport')
 }
+
+testInBrowser('reset emits change only when it restores a different transform', async page => {
+    await mountInteractiveCropper(page)
+    const changes = await page.evaluate(() => {
+        const cropper = window.interactiveCropper
+        const changed = []
+        cropper.on('change', ({ transform }) => changed.push(transform))
+        cropper.reset()
+        cropper.setTransform({ x: 4, scale: 2 })
+        cropper.reset()
+        cropper.reset()
+        cropper.destroy()
+        return changed
+    })
+    assert.deepEqual(changes, [
+        { x: 4, y: 0, scale: 2, rotation: 0 },
+        { x: 0, y: 0, scale: 1, rotation: 0 },
+    ])
+})
 
 testInBrowser('horizontal wheel movement leaves zoom and the host event unchanged', async page => {
     const viewport = await mountInteractiveCropper(page)
@@ -196,6 +215,26 @@ testInBrowser('keyboard pan and rotation, pointer capture, and cursor-anchored w
     const { x, y, scale } = await state()
     assert.ok(Math.abs((25 - x) / scale - 25) < 1e-10)
     assert.ok(Math.abs((75 - y) / scale - 75) < 1e-10)
+})
+
+testInBrowser('a drag ends when another element takes pointer capture and a new drag can start', async page => {
+    const viewport = await mountInteractiveCropper(page)
+    const state = () => page.evaluate(() => window.interactiveCropper.getTransform())
+    const { x, y } = await viewport.boundingBox()
+    await page.mouse.move(x + 25, y + 25)
+    await page.mouse.down()
+    await viewport.evaluate(el => {
+        el.addEventListener('pointermove', event => document.body.setPointerCapture(event.pointerId), { once: true })
+    })
+    await page.mouse.move(x + 30, y + 35)
+    await page.mouse.move(x + 40, y + 40)
+    await page.mouse.up()
+    await page.mouse.move(x + 50, y + 50)
+    assert.deepEqual(await state(), { x: 5, y: 10, scale: 1, rotation: 0 })
+    await page.mouse.down()
+    await page.mouse.move(x + 45, y + 40)
+    await page.mouse.up()
+    assert.deepEqual(await state(), { x: 0, y: 0, scale: 1, rotation: 0 })
 })
 
 testInBrowser('a two-finger pinch keeps the image point at the touch midpoint stable', async page => {
@@ -311,6 +350,33 @@ testInBrowser('a rectangular export preserves the complete circular preview', as
     })
 })
 
+testInBrowser('a dialog in a shadow root cycles its controls and restores the opener on Escape', async page => {
+    await page.evaluate(async () => {
+        const { CropperDialog } = await import('/src/index.js')
+        const host = document.createElement('section')
+        host.id = 'cropper-host'
+        document.body.append(host)
+        const shadow = host.attachShadow({ mode: 'open' })
+        const opener = document.createElement('button')
+        opener.textContent = 'Open'
+        const container = document.createElement('div')
+        shadow.append(opener, container)
+        opener.focus()
+        new CropperDialog(document.createElement('canvas').toDataURL(), { toolbar: false }).open(container)
+    })
+    await page.locator('.oe-cropper-btn--confirm:enabled').waitFor()
+    const focused = () => page.evaluate(() => {
+        const active = document.querySelector('#cropper-host').shadowRoot.activeElement
+        return active?.classList.contains('oe-cropper-viewport') ? 'viewport' : active?.textContent
+    })
+    for (const [key, expected] of [['Tab', 'viewport'], ['Tab', 'Cancel'], ['Tab', 'Apply'],
+        ['Tab', 'viewport'], ['Shift+Tab', 'Apply'], ['Escape', 'Open']]) {
+        await page.keyboard.press(key)
+        assert.equal(await focused(), expected)
+    }
+    assert.equal(await page.getByRole('dialog').count(), 0)
+})
+
 testInBrowser('closing nested dialogs out of order restores focus to the original opener', async page => {
     const focused = await page.evaluate(async () => {
         const { CropperDialog } = await import('/src/index.js')
@@ -336,6 +402,62 @@ testInBrowser('closing nested dialogs out of order restores focus to the origina
         }
     })
     assert.equal(focused, true)
+})
+
+testInBrowser('invalid output colors are rejected instead of silently filling the crop black', async page => {
+    const errors = await page.evaluate(async () => {
+        const { Cropper } = await import('/src/index.js')
+        const source = document.createElement('canvas').toDataURL()
+        return ['not-a-color', 'inherit', 'var(--missing)', 'transparent', 'rgba(255, 0, 0, .5)', '#000'].map(fillColor => {
+            try {
+                new Cropper({ source, output: { fillColor } }).destroy()
+                return null
+            } catch (error) { return error.name }
+        })
+    })
+    assert.deepEqual(errors, ['TypeError', 'TypeError', 'TypeError', null, null, null])
+})
+
+testInBrowser('the standalone renderer rejects invalid fill colors and honors transparent and black fills', async page => {
+    const output = await page.evaluate(async () => {
+        const { Renderer, TransformState } = await import('/src/index.js')
+        const renderer = new Renderer()
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 16
+        const image = new Image()
+        image.src = canvas.toDataURL()
+        await image.decode()
+        const ctx = canvas.getContext('2d')
+        return Promise.all(['not-a-color', 'transparent', '#000'].map(async fillColor => {
+            const result = await renderer.render({
+                image, transform: new TransformState(), fitScale: 1,
+                clipRegion: { type: 'circle', cx: 8, cy: 8, rx: 8, ry: 8 },
+                outputConfig: { width: 16, format: 'image/png', fillColor },
+            }).catch(error => error.name)
+            if (typeof result === 'string') return result
+            const bitmap = await createImageBitmap(result)
+            ctx.clearRect(0, 0, 16, 16)
+            ctx.drawImage(bitmap, 0, 0)
+            bitmap.close()
+            return [...ctx.getImageData(0, 0, 1, 1).data]
+        }))
+    })
+    assert.deepEqual(output, ['TypeError', [0, 0, 0, 0], [0, 0, 0, 255]])
+})
+
+testInBrowser('a rejected export emits its error once and no crop event', async page => {
+    await mountInteractiveCropper(page, { width: 16_385, height: 1 })
+    const result = await page.evaluate(async () => {
+        const cropper = window.interactiveCropper
+        const errors = []
+        let crops = 0
+        cropper.on('error', ({ error }) => errors.push(error))
+        cropper.on('crop', () => crops++)
+        const rejection = await cropper.crop().catch(error => error)
+        cropper.destroy()
+        return { rejected: rejection instanceof RangeError, errors: errors.length, same: errors[0] === rejection, crops }
+    })
+    assert.deepEqual(result, { rejected: true, errors: 1, same: true, crops: 0 })
 })
 
 testInBrowser('concurrent crop events describe the frame encoded in each blob', async page => {
@@ -611,6 +733,82 @@ testInBrowser('the preview displays the image selected by the source srcset', as
     assert.deepEqual(result, { original: 20, preview: 20 })
 })
 
+testInBrowser('decoded images remain usable after the caller revokes the blob URL and reuses the element', async page => {
+    const result = await page.evaluate(async () => {
+        const { Cropper } = await import('/src/index.js')
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 8
+        const ctx = canvas.getContext('2d')
+        ctx.fillStyle = 'red'
+        ctx.fillRect(0, 0, 8, 8)
+        const source = new Image()
+        const url = URL.createObjectURL(await new Promise(resolve => canvas.toBlob(resolve)))
+        source.src = url
+        try { await source.decode() } finally { URL.revokeObjectURL(url) }
+
+        const cropper = new Cropper({ source, viewportSize: 8, output: { width: 8, format: 'image/png' } })
+        try {
+            const ready = new Promise((resolve, reject) => {
+                cropper.once('ready', resolve)
+                cropper.once('error', ({ error }) => reject(error))
+            })
+            ctx.fillStyle = 'blue'
+            ctx.fillRect(0, 0, 8, 8)
+            source.src = canvas.toDataURL()
+            await Promise.all([ready, source.decode()])
+            const preview = cropper.element.querySelector('img')
+            const output = await createImageBitmap(await cropper.crop())
+            const sample = image => {
+                ctx.drawImage(image, 0, 0)
+                return [...ctx.getImageData(4, 4, 1, 1).data]
+            }
+            try {
+                return { source: sample(source), preview: sample(preview), output: sample(output) }
+            } finally { output.close() }
+        } finally { cropper.destroy() }
+    })
+    assert.deepEqual(result, {
+        source: [0, 0, 255, 255], preview: [255, 0, 0, 255], output: [255, 0, 0, 255],
+    })
+})
+
+testInBrowser('reusing the source image leaves the preview and exported pixels unchanged', async page => {
+    const result = await page.evaluate(async () => {
+        const { Cropper } = await import('/src/index.js')
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 8
+        const ctx = canvas.getContext('2d')
+        const source = new Image()
+        const load = async color => {
+            ctx.fillStyle = color
+            ctx.fillRect(0, 0, 8, 8)
+            source.src = canvas.toDataURL()
+            await source.decode()
+        }
+        const sample = image => {
+            ctx.drawImage(image, 0, 0)
+            return [...ctx.getImageData(4, 4, 1, 1).data]
+        }
+        await load('red')
+        const cropper = new Cropper({ source, viewportSize: 8, output: { width: 8, format: 'image/png' } })
+        try {
+            await new Promise((resolve, reject) => {
+                cropper.once('ready', resolve)
+                cropper.once('error', ({ error }) => reject(error))
+            })
+            await load('blue')
+            const preview = cropper.element.querySelector('img')
+            const bitmap = await createImageBitmap(await cropper.crop())
+            try {
+                return { source: sample(source), preview: sample(preview), output: sample(bitmap) }
+            } finally { bitmap.close() }
+        } finally { cropper.destroy() }
+    })
+    assert.deepEqual(result, {
+        source: [0, 0, 255, 255], preview: [255, 0, 0, 255], output: [255, 0, 0, 255],
+    })
+})
+
 testInBrowser('CropperDialog keeps its full toolbar under strict Trusted Types CSP', async page => {
     await page.route('**/__trusted_cropper__', route => route.fulfill({
         contentType: 'text/html',
@@ -841,5 +1039,91 @@ testInBrowser('a dialog opened by a connecting dialog receives focus and closes 
         before: { first: 'open', second: 'open', focus: 'second' },
         afterFirst: { first: 'open', second: 'closed', focus: 'first' },
         afterSecond: { first: 'closed', second: 'closed', focus: 'opener' },
+    })
+})
+
+testInBrowser('destroy releases other interactions and the viewport when error reporting throws', async page => {
+    const result = await page.evaluate(async () => {
+        const { Cropper } = await import('/src/index.js')
+        const host = document.createElement('div')
+        document.body.append(host)
+        let handled = 0
+        let destroyed = 0
+        const handle = () => handled++
+        const cropper = new Cropper({
+            source: document.createElement('canvas').toDataURL(), container: host, interactions: [],
+            customInteractions: [{
+                enabled: true,
+                attach() { host.addEventListener('probe', handle) },
+                detach() { host.removeEventListener('probe', handle) },
+            }, {
+                enabled: true,
+                attach() {},
+                detach() { throw new Error('Interaction cleanup failed') },
+            }],
+        })
+        await new Promise((resolve, reject) => {
+            cropper.once('ready', resolve)
+            cropper.once('error', ({ error }) => reject(error))
+        })
+        cropper.on('destroy', () => destroyed++)
+        const mounted = host.contains(cropper.element)
+        const original = console.error
+        let thrown = null
+        console.error = () => { throw new Error('Host console adapter failed') }
+        try {
+            cropper.destroy()
+        } catch (error) {
+            thrown = error.message
+        } finally {
+            console.error = original
+        }
+        cropper.destroy()
+        host.dispatchEvent(new Event('probe'))
+        const state = {
+            mounted, thrown, ready: cropper.ready, elementReleased: cropper.element === null,
+            remaining: host.childElementCount, handled, destroyed,
+        }
+        host.remove()
+        return state
+    })
+    assert.deepEqual(result, {
+        mounted: true, thrown: null, ready: false, elementReleased: true, remaining: 0, handled: 0, destroyed: 1,
+    })
+})
+
+testInBrowser('a failed interaction keeps its initialization error when cleanup reporting throws', async page => {
+    const result = await page.evaluate(async () => {
+        const { Cropper } = await import('/src/index.js')
+        const host = document.createElement('div')
+        document.body.append(host)
+        let handled = 0
+        const handle = () => handled++
+        const cropper = new Cropper({
+            source: document.createElement('canvas').toDataURL(), container: host, interactions: [],
+            customInteractions: [{
+                enabled: true,
+                attach() { host.addEventListener('probe', handle) },
+                detach() { host.removeEventListener('probe', handle) },
+            }, {
+                enabled: true,
+                attach() { throw new Error('Interaction attachment failed') },
+                detach() { throw new Error('Interaction cleanup failed') },
+            }],
+        })
+        const original = console.error
+        console.error = () => { throw new Error('Host console adapter failed') }
+        try {
+            const error = await new Promise(resolve => cropper.once('error', event => resolve(event.error)))
+            host.dispatchEvent(new Event('probe'))
+            return { message: error.message, ready: cropper.ready, remaining: host.childElementCount, handled }
+        } finally {
+            console.error = original
+            cropper.destroy()
+            host.remove()
+        }
+    })
+    assert.deepEqual(result, {
+        message: 'Interaction attachment failed', ready: false, remaining: 0, handled: 0,
     })
 })

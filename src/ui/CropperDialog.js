@@ -10,8 +10,14 @@ const dialogStates = new WeakMap()
 
 let nextDialogId = 0
 
+/** Resolve focus in the same tree as the controls, including shadow roots. */
+function activeElementFor(element) {
+    const root = /** @type {Document | ShadowRoot} */ (element.getRootNode())
+    return root.activeElement ?? element.ownerDocument.activeElement
+}
+
 /** @param {KeyboardEvent} event */
-function handleDocumentKeydown(event, document, openDialogs) {
+function handleDocumentKeydown(event, openDialogs) {
     const dialog = openDialogs[openDialogs.length - 1]
     if (!dialog) return
     if (event.key === 'Escape') {
@@ -32,7 +38,7 @@ function handleDocumentKeydown(event, document, openDialogs) {
 
     const first = /** @type {HTMLElement} */ (focusable[0])
     const last = /** @type {HTMLElement} */ (focusable[focusable.length - 1])
-    const active = document.activeElement
+    const active = activeElementFor(root)
     if (event.shiftKey && (active === first || active === root || !root.contains(active))) {
         event.preventDefault()
         last.focus({ preventScroll: true })
@@ -48,7 +54,7 @@ function registerOpenDialog(dialog) {
     let state = dialogStates.get(document)
     if (!state) {
         const dialogs = []
-        const handler = event => handleDocumentKeydown(event, document, dialogs)
+        const handler = event => handleDocumentKeydown(event, dialogs)
         state = { dialogs, handler }
         dialogStates.set(document, state)
         document.addEventListener('keydown', handler)
@@ -222,9 +228,9 @@ export class CropperDialog {
         if (!isHTMLElement(container) || container.ownerDocument !== document) {
             throw new TypeError('CropperDialog container must be an HTMLElement in ownerDocument')
         }
-        this.#previousFocus = isHTMLElement(document.activeElement)
-            ? document.activeElement
-            : null
+        let active = activeElementFor(container)
+        while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
+        this.#previousFocus = isHTMLElement(active) ? active : null
         // A connection callback can open another dialog or settle this one.
         this.#state = 'open'
         registerOpenDialog(this)

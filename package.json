@@ -1,6 +1,6 @@
 {
   "name": "@shelamkoff/cropper",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Framework-agnostic image cropper with modal and inline modes, crop shapes, zoom, rotation, keyboard controls, and canvas export",
   "type": "module",
   "sideEffects": [
@@ -9,6 +9,11 @@
   "exports": {
     ".": {
       "types": "./dist/src/index.d.ts",
+      "development": {
+        "browser": {
+          "module": "./dist/src/development.js"
+        }
+      },
       "import": "./dist/src/index.js"
     },
     "./styles.css": "./dist/styles/cropper.css",
@@ -23,9 +28,9 @@
   "scripts": {
     "build": "node scripts/build-package.mjs",
     "demo": "node scripts/dev-server.mjs /demo.html",
-    "test": "node --test tests/*.test.js",
+    "test": "node scripts/run-node-tests.mjs tests .test.js",
     "test:types": "tsc --noEmit --strict --module NodeNext --target ES2022 tests/package/consumer.mts",
-    "test:browser": "node --test tests/browser/*.test.mjs",
+    "test:browser": "node scripts/run-node-tests.mjs tests/browser .test.mjs",
     "check": "npm test && npm run build && npm run test:types && npm run test:browser",
     "prepublishOnly": "npm test",
     "prepack": "npm run build"
