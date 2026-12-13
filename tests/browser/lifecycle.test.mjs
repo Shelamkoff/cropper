@@ -2,7 +2,20 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
+
+const eventBusEntry = import.meta.resolve('@shelamkoff/event-bus')
+
+async function routeEventBus(page) {
+    // Serve only the two installed modules used by the fixture. A hoisted
+    // dependency can live outside the demo server's document root.
+    for (const name of ['index.js', 'src/EventBus.js']) {
+        const path = fileURLToPath(new URL(name, eventBusEntry))
+        await page.route(`${origin}/node_modules/@shelamkoff/event-bus/dist/${name}`, route =>
+            route.fulfill({ path, contentType: 'text/javascript' }))
+    }
+}
 
 let server
 let browser
@@ -37,6 +50,7 @@ function testInBrowser(name, run, { query = '?fixture', hasTouch = false } = {})
         const errors = []
         page.on('pageerror', error => errors.push(error.message))
         try {
+            await routeEventBus(page)
             await page.goto(`${origin}/tests/browser/lifecycle.html${query}`)
             await run(page)
             assert.deepEqual(errors, [])
