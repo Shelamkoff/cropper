@@ -292,6 +292,11 @@ async function run() {
   const first = new CropperDialog(source, { title: 'First' }).open()
   const second = new CropperDialog(source, { title: 'Second' }).open()
   assert(tracker.snapshot().documentListeners === baseline.documentListeners + 1, 'dialog stack duplicated global listener')
+  for (const flags of [{ isComposing: true }, { keyCode: 229 }]) {
+    const key = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...flags })
+    document.dispatchEvent(key)
+    assert(!key.defaultPrevented && second.state === 'open', 'IME Escape closed the top dialog')
+  }
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   assert(await second.result === null, 'Escape did not close the top dialog')
   assert(second.state === 'closed' && first.state === 'open', 'Escape closed the wrong dialog stack')

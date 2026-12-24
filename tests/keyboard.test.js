@@ -1,0 +1,69 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { KeyboardHandler } from '../src/index.js'
+
+test('keyboard zoom stays centered, respects its limits and releases the previous viewport', () => {
+    const keyboard = new KeyboardHandler({ zoomStep: 0.5, panStep: 4, rotateStep: 30 })
+    const first = new EventTarget()
+    const second = new EventTarget()
+    let transform = { x: 0, y: 0, scale: 1, rotation: 0 }
+    const context = {
+        viewportElement: first,
+        viewportSize: { width: 200, height: 100 },
+        limits: { minScale: 1, maxScale: 1.5, allowRotation: true },
+        getTransform: () => transform,
+        setTransform: next => { transform = next },
+    }
+    const press = (target, key) => {
+        const event = Object.assign(new Event('keydown', { cancelable: true }), { key })
+        target.dispatchEvent(event)
+        return event.defaultPrevented
+    }
+    keyboard.attach(context)
+    assert.equal(press(first, '+'), true)
+    assert.deepEqual(transform, { x: -50, y: -25, scale: 1.5, rotation: 0 })
+    press(first, '=')
+    assert.equal(transform.scale, 1.5)
+    press(first, '-')
+    assert.deepEqual(transform, { x: 0, y: 0, scale: 1, rotation: 0 })
+    keyboard.attach({ ...context, viewportElement: second })
+    assert.equal(press(first, 'ArrowRight'), false)
+    press(second, 'ArrowRight')
+    press(second, 'ArrowUp')
+    press(second, 'R')
+    assert.deepEqual(transform, { x: 4, y: -4, scale: 1, rotation: -30 })
+    press(second, 'ArrowLeft')
+    press(second, 'ArrowDown')
+    press(second, 'r')
+    assert.deepEqual(transform, { x: 0, y: 0, scale: 1, rotation: 0 })
+    context.limits.allowRotation = false
+    assert.equal(press(second, 'r'), false)
+    assert.equal(press(second, 'Enter'), false)
+    keyboard.enabled = false
+    assert.equal(press(second, '+'), false)
+    keyboard.enabled = true
+    keyboard.detach()
+    assert.equal(press(second, 'ArrowDown'), false)
+})
+
+test('composition keys cannot move the crop or rotate the image', () => {
+    const keyboard = new KeyboardHandler()
+    const viewportElement = new EventTarget()
+    const updates = []
+    keyboard.attach({
+        viewportElement,
+        viewportSize: { width: 200, height: 100 },
+        limits: { minScale: 1, maxScale: 2, allowRotation: true },
+        getTransform: () => ({ x: 0, y: 0, scale: 1, rotation: 0 }),
+        setTransform: next => updates.push(next),
+    })
+    for (const flags of [{ isComposing: true }, { keyCode: 229 }]) {
+        for (const key of ['r', 'ArrowDown', '+']) {
+            const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ...flags })
+            viewportElement.dispatchEvent(event)
+            assert.equal(event.defaultPrevented, false)
+        }
+    }
+    assert.deepEqual(updates, [])
+    keyboard.detach()
+})

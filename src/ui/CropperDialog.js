@@ -19,7 +19,7 @@ function activeElementFor(element) {
 /** @param {KeyboardEvent} event */
 function handleDocumentKeydown(event, openDialogs) {
     const dialog = openDialogs[openDialogs.length - 1]
-    if (!dialog) return
+    if (!dialog || event.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
         dialog.cancel()
         return
@@ -48,9 +48,11 @@ function handleDocumentKeydown(event, openDialogs) {
     }
 }
 
-/** @param {CropperDialog} dialog */
-function registerOpenDialog(dialog) {
-    const document = dialog.element.ownerDocument
+/**
+ * @param {CropperDialog} dialog
+ * @param {Document} document
+ */
+function registerOpenDialog(dialog, document) {
     let state = dialogStates.get(document)
     if (!state) {
         const dialogs = []
@@ -64,10 +66,10 @@ function registerOpenDialog(dialog) {
 
 /**
  * @param {CropperDialog} dialog
+ * @param {Document} document
  * @returns {boolean} whether the dialog was the top-most dialog
  */
-function unregisterOpenDialog(dialog) {
-    const document = dialog.element.ownerDocument
+function unregisterOpenDialog(dialog, document) {
     const state = dialogStates.get(document)
     if (!state) return false
     const openDialogs = state.dialogs
@@ -92,6 +94,7 @@ function unregisterOpenDialog(dialog) {
 export class CropperDialog {
     /** @type {import('../types.d.ts').CropperSource | null} */ #source
     /** @type {import('../types.d.ts').CropperDialogOptions} */ #options
+    /** @type {Document} */ #ownerDocument
     /** @type {HTMLElement} */ #overlay
     /** @type {HTMLElement} */ #dialog
     /** @type {HTMLElement} */ #cropperContainer
@@ -117,6 +120,7 @@ export class CropperDialog {
      */
     constructor(source, opts = {}) {
         const document = resolveOwnerDocument(opts.ownerDocument, undefined, source)
+        this.#ownerDocument = document
         this.#listenerController = new document.defaultView.AbortController()
         this.#source = source
         this.#options = { ...opts, ownerDocument: document }
@@ -218,13 +222,13 @@ export class CropperDialog {
      * @param {HTMLElement} [container]
      * @returns {this}
      */
-    open(container = this.#overlay.ownerDocument.body) {
+    open(container = this.#ownerDocument.body) {
         if (this.#state === 'destroyed') {
             throw new Error('CropperDialog is destroyed')
         }
         if (this.#state !== 'idle') return this
 
-        const document = this.#overlay.ownerDocument
+        const document = this.#ownerDocument
         if (!isHTMLElement(container) || container.ownerDocument !== document) {
             throw new TypeError('CropperDialog container must be an HTMLElement in ownerDocument')
         }
@@ -233,11 +237,11 @@ export class CropperDialog {
         this.#previousFocus = isHTMLElement(active) ? active : null
         // A connection callback can open another dialog or settle this one.
         this.#state = 'open'
-        registerOpenDialog(this)
+        registerOpenDialog(this, document)
         try {
             container.appendChild(this.#overlay)
         } catch (error) {
-            unregisterOpenDialog(this)
+            unregisterOpenDialog(this, document)
             this.#previousFocus = null
             this.#state = 'idle'
             throw error
@@ -388,9 +392,10 @@ export class CropperDialog {
 
         const previousFocus = this.#previousFocus
         this.#previousFocus = null
-        const document = this.#overlay.ownerDocument
+        // DOM adoption can change the overlay's document after registration.
+        const document = this.#ownerDocument
         const openDialogs = dialogStates.get(document)?.dialogs ?? []
-        const wasTop = unregisterOpenDialog(this)
+        const wasTop = unregisterOpenDialog(this, document)
         // A surviving dialog can have been opened from a control inside this
         // one. Transfer its restoration target before removing that control.
         for (const dialog of openDialogs) {

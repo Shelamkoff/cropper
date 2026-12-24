@@ -50,7 +50,7 @@ export class KeyboardHandler {
 
     /** @param {KeyboardEvent} e */
     #handleKeyDown(e) {
-        if (!this.enabled || !this.#ctx) return
+        if (!this.enabled || !this.#ctx || e.isComposing || e.keyCode === 229) return
 
         const t = this.#ctx.getTransform()
         const { limits } = this.#ctx

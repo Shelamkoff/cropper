@@ -12,7 +12,7 @@
     --_text: var(--oe-cropper-text, var(--oe-text-1, #e5e5e5));
     --_text-muted: var(--oe-cropper-text-muted, var(--oe-text-2, #aaa));
     --_accent: var(--oe-cropper-accent, var(--oe-accent, #4357b4));
-    --_accent-hover: var(--oe-cropper-accent-hover, #5268c5);
+    --_accent-hover: var(--oe-cropper-accent-hover, var(--oe-accent-hover, #5268c5));
     --_border: var(--oe-cropper-border, var(--oe-border, #333));
     --_surface: var(--oe-cropper-surface, var(--oe-surface-2, #252525));
     --_mask-color: var(--oe-cropper-mask-color, rgba(0, 0, 0, 0.6));
@@ -245,35 +245,38 @@
 
 .oe-cropper-btn {
     padding: 8px 20px;
-    border: none;
+    border: 1px solid transparent;
     border-radius: 8px;
     font-size: 14px;
     font-weight: 500;
     cursor: pointer;
-    transition: background 0.15s, transform 0.1s;
-}
-
-.oe-cropper-btn:active {
-    transform: scale(0.97);
+    transition: background-color 0.15s, border-color 0.15s;
 }
 
 .oe-cropper-btn--cancel {
-    background: var(--_surface);
-    color: var(--_text-muted);
-}
-
-.oe-cropper-btn--cancel:hover {
-    background: var(--_btn-hover);
+    background: transparent;
+    border-color: var(--oe-field-border, var(--oe-cropper-border, #808080));
     color: var(--_text);
 }
 
 .oe-cropper-btn--confirm {
     background: var(--_accent);
-    color: #fff;
+    color: var(--oe-text-on-accent, #fff);
 }
 
-.oe-cropper-btn--confirm:hover {
-    background: var(--_accent-hover);
+@media (hover: hover) {
+    .oe-cropper-btn--cancel:enabled:hover {
+        background: var(--_btn-hover);
+    }
+
+    .oe-cropper-btn--confirm:enabled:hover {
+        background: var(--_accent-hover);
+    }
+}
+
+.oe-cropper-btn:focus-visible {
+    outline: 2px solid var(--oe-focus-ring, Highlight);
+    outline-offset: 2px;
 }
 
 /* ── Responsive ─────────────────────────────────────────── */

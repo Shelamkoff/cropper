@@ -138,12 +138,15 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
             : element ? element.currentSrc || element.src : /** @type {string} */ (source)
         let settled = false
         let cleaned = false
+        /** @type {number | undefined} */
+        let pendingStart
         const cleanup = () => {
             if (cleaned) return
             cleaned = true
             if (ownsUrl) view.URL.revokeObjectURL(url)
         }
         const unbind = () => {
+            if (pendingStart !== undefined) view.clearTimeout(pendingStart)
             img.onload = null
             img.onerror = null
             signal?.removeEventListener('abort', onAbort)
@@ -152,8 +155,17 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
             if (settled) return
             settled = true
             unbind()
-            img.src = ''
-            cleanup()
+            if (ownsUrl && img.hasAttribute('src') && !img.complete) {
+                // A local blob already submitted to WebKit must stay readable
+                // until the image request settles. Neither event can commit it.
+                img.onload = img.onerror = () => {
+                    img.onload = img.onerror = null
+                    cleanup()
+                }
+            } else {
+                img.removeAttribute('src')
+                cleanup()
+            }
             reject(new view.DOMException('Image loading aborted', 'AbortError'))
         }
 
@@ -178,15 +190,22 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
             img.crossOrigin = 'anonymous'
         }
         signal?.addEventListener('abort', onAbort, { once: true })
-        img.src = url
-        // Cached data/blob URLs may become complete synchronously without a
-        // later load task under virtual-time/headless scheduling.
-        if (img.complete) {
-            queueMicrotask(() => {
-                if (img.naturalWidth > 0) img.onload?.(new view.Event('load'))
-                else img.onerror?.(new view.Event('error'))
-            })
+        const start = () => {
+            if (settled) return
+            img.src = url
+            // Cached data/blob URLs may become complete synchronously without a
+            // later load task under virtual-time/headless scheduling.
+            if (img.complete) {
+                queueMicrotask(() => {
+                    if (img.naturalWidth > 0) img.onload?.(new view.Event('load'))
+                    else img.onerror?.(new view.Event('error'))
+                })
+            }
         }
+        // A host may close several dialogs in one turn. Start local decoding
+        // only after those cancellations have released their URLs.
+        if (ownsUrl) pendingStart = view.setTimeout(start, 0)
+        else start()
     })
 }
 
