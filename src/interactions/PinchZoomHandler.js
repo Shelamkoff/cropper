@@ -1,6 +1,13 @@
 import { viewportCoordinates } from './coordinates.js'
 import { clamp } from '../utils.js'
 
+/** @typedef {{ distance: number, midpoint: {x: number, y: number}, transform: import('../types.d.ts').Transform }} PinchSample */
+
+/** @param {import('../types.d.ts').Transform} transform */
+function snapshot({ x, y, scale, rotation }) {
+    return { x, y, scale, rotation }
+}
+
 /**
  * Pinch-to-zoom interaction for touch devices.
  * Tracks two touch points, calculates distance ratio for zoom
@@ -10,10 +17,8 @@ import { clamp } from '../utils.js'
  */
 export class PinchZoomHandler {
     /** @type {import('../types.d.ts').InteractionContext | null} */ #ctx = null
-    /** @type {number} */ #startDist = 0
-    /** @type {number} */ #startScale = 1
-    /** @type {{ x: number, y: number }} */ #startMid = { x: 0, y: 0 }
-    /** @type {{ x: number, y: number }} */ #startOffset = { x: 0, y: 0 }
+    /** @type {PinchSample | null} */ #start = null
+    /** @type {PinchSample | null} */ #last = null
     /** @type {boolean} */ #active = false
     /** @type {number[]} */ #identifiers = []
     #enabled = true
@@ -75,17 +80,16 @@ export class PinchZoomHandler {
         if (!pair || !this.#active) return
         e.preventDefault()
         this.#identifiers = pair.identifiers
-        this.#startDist = pair.distance
-        this.#startMid = pair.midpoint
-
-        const t = this.#ctx.getTransform()
-        this.#startScale = t.scale
-        this.#startOffset = { x: t.x, y: t.y }
+        this.#start = {
+            distance: pair.distance, midpoint: pair.midpoint,
+            transform: snapshot(this.#ctx.getTransform()),
+        }
+        this.#last = this.#start
     }
 
     /** @param {TouchEvent} e */
     #handleMove(e) {
-        if (!this.#active || !this.#ctx || e.defaultPrevented || e.touches.length < 2) return
+        if (!this.#active || !this.#start || !this.#last || !this.#ctx || e.defaultPrevented || e.touches.length < 2) return
         const pair = this.#measure(e, this.#ctx)
         if (!pair) {
             this.#active = false
@@ -95,21 +99,30 @@ export class PinchZoomHandler {
         const { distance, midpoint } = pair
 
         const { limits } = this.#ctx
+        const current = this.#ctx.getTransform()
+        const last = this.#last
+        // A wheel or programmatic edit between touch events moves the pivot.
+        if (current.scale !== last.transform.scale || current.x !== last.transform.x || current.y !== last.transform.y) {
+            this.#start = {
+                distance: last.distance || distance || this.#start.distance,
+                midpoint: last.midpoint, transform: snapshot(current),
+            }
+        }
 
-        const ratio = distance / this.#startDist
-        const newScale = clamp(this.#startScale * ratio, limits.minScale, limits.maxScale)
-        const actualRatio = newScale / this.#startScale
+        const start = this.#start
+        const ratio = distance / start.distance
+        const newScale = clamp(start.transform.scale * ratio, limits.minScale, limits.maxScale)
+        const actualRatio = newScale / start.transform.scale
 
-        // Pan: midpoint movement + zoom pivot adjustment
-        const dx = midpoint.x - this.#startMid.x
-        const dy = midpoint.y - this.#startMid.y
-
-        this.#ctx.setTransform({
-            x: this.#startMid.x - (this.#startMid.x - this.#startOffset.x) * actualRatio + dx,
-            y: this.#startMid.y - (this.#startMid.y - this.#startOffset.y) * actualRatio + dy,
+        // Keep the pivot under the moving midpoint, even at the zoom limits.
+        const next = {
+            x: midpoint.x - (start.midpoint.x - start.transform.x) * actualRatio,
+            y: midpoint.y - (start.midpoint.y - start.transform.y) * actualRatio,
             scale: newScale,
-            rotation: this.#ctx.getTransform().rotation,
-        })
+            rotation: current.rotation,
+        }
+        this.#last = { distance, midpoint, transform: next }
+        this.#ctx.setTransform(next)
     }
 
     /** @param {TouchEvent} e */

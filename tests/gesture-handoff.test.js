@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-import { DragHandler, PinchZoomHandler, WheelZoomHandler } from '../src/index.js'
+import { DragHandler, PinchZoomHandler, TransformState, WheelZoomHandler } from '../src/index.js'
 
 test('second contact hands drag to pinch, respecting the pivot and maximum scale', t => {
     const { window } = new JSDOM('<main></main>')
@@ -168,14 +168,14 @@ for (const gesture of ['drag', 'wheel', 'pinch']) {
     })
 }
 
-function pinchFixture(t) {
+function pinchFixture(t, initial = { x: 0, y: 0, scale: 1, rotation: 0 }) {
     const { window } = new JSDOM('<main><span></span></main><aside></aside>')
     const viewport = window.document.querySelector('main')
     const pinch = new PinchZoomHandler()
     const changes = []
     pinch.attach({
         viewportElement: viewport, limits: { minScale: 0.5, maxScale: 4 },
-        getTransform: () => changes.at(-1) ?? { x: 0, y: 0, scale: 1, rotation: 0 },
+        getTransform: () => changes.at(-1) ?? initial,
         setTransform: value => changes.push(value),
     })
     t.after(() => { pinch.detach(); window.close() })
@@ -227,4 +227,51 @@ test('reordering three contacts does not replace the fingers controlling a pinch
     send('touchend', [extra, left])
     send('touchmove', [left, finger(2, 120)])
     assert.equal(changes.at(-1).scale, 3)
+})
+
+test('a live drag continues from the cursor-anchored transform after wheel zoom', t => {
+    const { window } = new JSDOM('<main></main>')
+    const viewport = window.document.querySelector('main')
+    viewport.setPointerCapture = () => {}
+    let transform = { x: 10, y: 20, scale: 1, rotation: 0 }
+    const ctx = {
+        viewportElement: viewport, limits: { minScale: 0.5, maxScale: 3 },
+        getTransform: () => transform, setTransform: value => { transform = value },
+    }
+    const drag = new DragHandler()
+    const wheel = new WheelZoomHandler({ zoomFactor: 0.5 })
+    t.after(() => { drag.detach(); wheel.detach(); window.close() })
+    drag.attach(ctx)
+    wheel.attach(ctx)
+    const send = (type, x, y) => viewport.dispatchEvent(Object.assign(new window.Event(type, { cancelable: true }), {
+        pointerId: 7, button: 0, clientX: x, clientY: y, deltaY: -10,
+    }))
+    send('pointerdown', 50, 60)
+    send('pointermove', 60, 70)
+    send('wheel', 60, 70)
+    assert.deepEqual(transform, { x: 0, y: 10, scale: 1.5, rotation: 0 })
+    send('pointermove', 65, 66)
+    assert.deepEqual(transform, { x: 5, y: 6, scale: 1.5, rotation: 0 })
+})
+
+test('pinching continues from an externally changed scale and offset', t => {
+    const { send, changes, contact } = pinchFixture(t)
+    const pair = x => [contact('main', 0), contact('main', x)]
+    send('touchstart', pair(20))
+    send('touchmove', pair(40))
+    assert.equal(changes.at(-1).scale, 2)
+    const external = { x: -10, y: 20, scale: 2.5, rotation: 90 }
+    changes.push(external)
+    send('touchmove', pair(40))
+    assert.deepEqual(changes.at(-1), external)
+    send('touchmove', pair(60))
+    assert.deepEqual(changes.at(-1), { x: -15, y: 30, scale: 3.75, rotation: 90 })
+})
+
+test('pinch snapshots support transforms exposed through prototype getters', t => {
+    const { send, changes, contact } = pinchFixture(t, new TransformState(2, 4, 1, 90))
+    const pair = x => [contact('main', 0), contact('main', x)]
+    send('touchstart', pair(20))
+    send('touchmove', pair(40))
+    assert.deepEqual(changes.at(-1), { x: 4, y: 8, scale: 2, rotation: 90 })
 })

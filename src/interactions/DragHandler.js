@@ -8,10 +8,8 @@ import { viewportCoordinates } from './coordinates.js'
 export class DragHandler {
     /** @type {import('../types.d.ts').InteractionContext | null} */ #ctx = null
     /** @type {boolean} */ #dragging = false
-    /** @type {number} */ #startX = 0
-    /** @type {number} */ #startY = 0
-    /** @type {number} */ #startTx = 0
-    /** @type {number} */ #startTy = 0
+    /** @type {number} */ #lastX = 0
+    /** @type {number} */ #lastY = 0
     /** @type {number | null} */ #pointerId = null
     #enabled = true
 
@@ -72,11 +70,8 @@ export class DragHandler {
         this.#dragging = true
         this.#pointerId = e.pointerId
         const point = viewportCoordinates(this.#ctx)(e)
-        this.#startX = point.x
-        this.#startY = point.y
-        const t = this.#ctx.getTransform()
-        this.#startTx = t.x
-        this.#startTy = t.y
+        this.#lastX = point.x
+        this.#lastY = point.y
         try {
             this.#ctx.viewportElement.setPointerCapture(e.pointerId)
         } catch {
@@ -91,12 +86,15 @@ export class DragHandler {
     #handleMove(e) {
         if (!this.#dragging || !this.#ctx || e.pointerId !== this.#pointerId) return
         const point = viewportCoordinates(this.#ctx)(e)
-        const dx = point.x - this.#startX
-        const dy = point.y - this.#startY
+        const dx = point.x - this.#lastX
+        const dy = point.y - this.#lastY
+        // Zoom and other controls may have moved the crop since the last event.
+        this.#lastX = point.x
+        this.#lastY = point.y
         const t = this.#ctx.getTransform()
         this.#ctx.setTransform({
-            x: this.#startTx + dx,
-            y: this.#startTy + dy,
+            x: t.x + dx,
+            y: t.y + dy,
             scale: t.scale,
             rotation: t.rotation,
         })
