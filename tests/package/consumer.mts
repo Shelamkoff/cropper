@@ -1,3 +1,4 @@
+import '@shelamkoff/cropper/styles.css'
 import {
   Cropper, CropperDialog, cropperStylesUrl,
   type CropperOptions, type CropperDialogState, type Transform,
