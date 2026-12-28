@@ -175,7 +175,7 @@ function pinchFixture(t) {
     const changes = []
     pinch.attach({
         viewportElement: viewport, limits: { minScale: 0.5, maxScale: 4 },
-        getTransform: () => ({ x: 0, y: 0, scale: 1, rotation: 0 }),
+        getTransform: () => changes.at(-1) ?? { x: 0, y: 0, scale: 1, rotation: 0 },
         setTransform: value => changes.push(value),
     })
     t.after(() => { pinch.detach(); window.close() })
@@ -212,4 +212,19 @@ test('pinch respects touch starts and moves already consumed by a host gesture',
     assert.equal(changes.length, 0)
     send('touchmove', pair(20))
     assert.equal(changes[0].scale, 2)
+})
+
+test('reordering three contacts does not replace the fingers controlling a pinch', t => {
+    const { send, changes, contact } = pinchFixture(t)
+    const finger = (identifier, x) => ({ ...contact('main', x), identifier })
+    const left = finger(0, 0), right = finger(4, 10), extra = finger(2, 80)
+    send('touchstart', [left, right])
+    send('touchstart', [extra, right, left])
+    send('touchmove', [right, left, finger(2, 100)])
+    assert.deepEqual(changes.at(-1), { x: 0, y: 0, scale: 1, rotation: 0 })
+    send('touchmove', [extra, left, finger(4, 20)])
+    assert.deepEqual(changes.at(-1), { x: 0, y: 0, scale: 2, rotation: 0 })
+    send('touchend', [extra, left])
+    send('touchmove', [left, finger(2, 120)])
+    assert.equal(changes.at(-1).scale, 3)
 })

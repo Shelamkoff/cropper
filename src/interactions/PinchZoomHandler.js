@@ -15,6 +15,7 @@ export class PinchZoomHandler {
     /** @type {{ x: number, y: number }} */ #startMid = { x: 0, y: 0 }
     /** @type {{ x: number, y: number }} */ #startOffset = { x: 0, y: 0 }
     /** @type {boolean} */ #active = false
+    /** @type {number[]} */ #identifiers = []
     #enabled = true
 
     get enabled() { return this.#enabled }
@@ -66,9 +67,14 @@ export class PinchZoomHandler {
             return
         }
         const pair = this.#measure(e, this.#ctx)
+        if (pair?.retained) {
+            e.preventDefault()
+            return
+        }
         this.#active = !!pair && pair.distance > 0
         if (!pair || !this.#active) return
         e.preventDefault()
+        this.#identifiers = pair.identifiers
         this.#startDist = pair.distance
         this.#startMid = pair.midpoint
 
@@ -123,10 +129,19 @@ export class PinchZoomHandler {
             !touch.target || ctx.viewportElement.contains(touch.target),
         )
         if (touches.length < 2) return null
+        // TouchList order is not stable. Keep the original pair when an
+        // unrelated finger arrives, moves or leaves, then rebase on handoff.
+        const tracked = this.#active && this.#identifiers.length
+            ? touches.filter(touch => this.#identifiers.includes(touch.identifier))
+            : []
+        const retained = tracked.length === 2
+        const [first, second] = retained ? tracked : touches
+        const identifiers = first.identifier !== second.identifier ? [first.identifier, second.identifier] : []
         const local = viewportCoordinates(ctx)
-        const a = local(touches[0])
-        const b = local(touches[1])
+        const a = local(first)
+        const b = local(second)
         return {
+            identifiers, retained,
             distance: Math.hypot(a.x - b.x, a.y - b.y),
             midpoint: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
         }
