@@ -22,12 +22,16 @@ function pick(input, fields) {
     return result
 }
 
-export function readOptions(input, fields) {
+export function readTransform(partial) {
+    return pick(Object(partial), nestedFields.initialTransform)
+}
+
+export function readOptions(input, fields, nested = Object.keys(nestedFields)) {
     const options = pick(input, [...fields, ...sharedFields])
-    for (const [key, names] of Object.entries(nestedFields)) {
+    for (const key of nested) {
         const value = options[key]
         if (value && typeof value === 'object' && !Array.isArray(value)) {
-            options[key] = pick(value, names)
+            options[key] = pick(value, nestedFields[key])
         }
     }
     return options

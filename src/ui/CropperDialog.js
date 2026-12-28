@@ -128,7 +128,8 @@ export class CropperDialog {
      * @param {import('../types.d.ts').CropperDialogOptions} [opts]
      */
     constructor(source, opts = {}) {
-        opts = readOptions(opts, ['toolbar', 'confirmText', 'cancelText', 'title', 'signal'])
+        // The viewport and output can depend on layout measured just before open().
+        opts = readOptions(opts, ['toolbar', 'confirmText', 'cancelText', 'title', 'signal'], ['limits', 'locale'])
         const document = resolveOwnerDocument(opts.ownerDocument, undefined, source)
         this.#ownerDocument = document
         this.#listenerController = new document.defaultView.AbortController()

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-import { Cropper, CropperDialog } from '../src/index.js'
+import { Cropper, CropperDialog, TransformState } from '../src/index.js'
 
 function page(t) {
     const { window } = new JSDOM('<button>Choose photo</button><main></main><iframe></iframe>', { pretendToBeVisual: true })
@@ -392,6 +392,13 @@ test('aborting during key registration releases the late document listener', asy
     assert.equal(listeners.size, 0)
 })
 
+function waitForReady(cropper) {
+    return new Promise((resolve, reject) => {
+        cropper.once('ready', resolve)
+        cropper.once('error', ({ error }) => reject(error))
+    })
+}
+
 test('cropper initializes with the image and host supplied by class getters', async t => {
     const doc = decodedImagePage(t)
     const host = doc.querySelector('main')
@@ -404,10 +411,7 @@ test('cropper initializes with the image and host supplied by class getters', as
 
     const cropper = new Cropper(new Settings())
     t.after(() => cropper.destroy())
-    await new Promise((resolve, reject) => {
-        cropper.once('ready', resolve)
-        cropper.once('error', ({ error }) => reject(error))
-    })
+    await waitForReady(cropper)
     assert.equal(cropper.element.parentNode, host)
     assert.equal(cropper.element.classList.contains('oe-theme-light'), true)
     assert.equal(reads, 1)
@@ -446,9 +450,29 @@ test('inherited size and transform fields determine the initial crop', async t =
         limits: new Limits(), initialTransform: new InitialTransform(),
     })
     t.after(() => cropper.destroy())
-    await new Promise((resolve, reject) => {
-        cropper.once('ready', resolve)
-        cropper.once('error', ({ error }) => reject(error))
-    })
+    await waitForReady(cropper)
     assert.deepEqual(cropper.getTransform(), { x: 0, y: 50, scale: 2, rotation: 0 })
+})
+
+test('the dialog reads deferred viewport dimensions when opened', async t => {
+    const doc = decodedImagePage(t)
+    let width = 0
+    const dialog = new CropperDialog('photo.png', {
+        ownerDocument: doc, viewportSize: { get width() { return width }, height: 200 },
+    })
+    t.after(() => dialog.destroy())
+    width = 300
+    dialog.open()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(dialog.element.querySelector('.oe-cropper-viewport').style.width, '300px')
+})
+
+test('setTransform accepts the exported TransformState and partial accessors', async t => {
+    const doc = decodedImagePage(t)
+    const cropper = new Cropper({ ownerDocument: doc, source: 'photo.png' })
+    t.after(() => cropper.destroy())
+    await waitForReady(cropper)
+    cropper.setTransform(new TransformState(7, 8, 3, 0))
+    cropper.setTransform(Object.create({ y: 12 }))
+    assert.deepEqual(cropper.getTransform(), { x: 7, y: 12, scale: 3, rotation: 0 })
 })

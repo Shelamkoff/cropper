@@ -1,5 +1,5 @@
 import { EventBus } from '@shelamkoff/event-bus'
-import { readOptions } from './options.js'
+import { readOptions, readTransform } from './options.js'
 import { TransformState } from './TransformState.js'
 import { Viewport } from './Viewport.js'
 import { Renderer, setFillColor } from './Renderer.js'
@@ -411,7 +411,7 @@ export class Cropper {
     setTransform(partial) {
         this.#assertAlive()
         const prev = this.#state
-        const next = TransformState.from({ ...prev.toPlain(), ...partial }).clamp(this.#limits)
+        const next = TransformState.from({ ...prev.toPlain(), ...readTransform(partial) }).clamp(this.#limits)
         if (next.equals(prev)) return
 
         this.#state = next
