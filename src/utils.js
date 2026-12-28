@@ -198,7 +198,10 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
         } else if (!ownsUrl && !url.startsWith('data:')) {
             img.crossOrigin = 'anonymous'
         }
-        signal?.addEventListener('abort', onAbort, { once: true })
+        try { signal?.addEventListener('abort', onAbort, { once: true }) }
+        catch (error) { fail(error); return }
+        if (signal?.aborted) return onAbort()
+        if (settled) return
         const start = () => {
             if (settled) return
             try { img.src = url } catch (error) {

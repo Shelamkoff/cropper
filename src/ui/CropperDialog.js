@@ -241,12 +241,20 @@ export class CropperDialog {
         try {
             container.appendChild(this.#overlay)
         } catch (error) {
-            unregisterOpenDialog(this, document)
-            this.#previousFocus = null
-            this.#state = 'idle'
+            if (!this.#settled) {
+                unregisterOpenDialog(this, document)
+                this.#previousFocus = null
+                this.#state = 'idle'
+            }
+            // The host may have inserted the overlay before throwing.
+            if (this.#overlay.parentNode === container) this.#overlay.remove()
             throw error
         }
-        if (this.#state !== 'open') return this
+        if (this.#settled) {
+            // Cancellation can run before a host hook finishes the insertion.
+            this.#overlay.remove()
+            return this
+        }
 
         try {
             this.#initializeCropper()

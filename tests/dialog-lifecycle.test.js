@@ -283,3 +283,63 @@ test('failed listener registration on a borrowed image leaves no pending load ha
     assert.equal(error, failure)
     assert.equal(active.size, 0)
 })
+
+test('a late append failure leaves no orphaned overlay and permits a retry', async t => {
+    const doc = page(t)
+    const host = doc.querySelector('main')
+    const dialog = new CropperDialog('first.png', { ownerDocument: doc })
+    t.after(() => dialog.destroy())
+    const failure = new Error('insertion failed after mounting')
+    const append = host.appendChild.bind(host)
+    host.appendChild = node => { append(node); throw failure }
+    assert.throws(() => dialog.open(host), error => error === failure)
+    assert.equal(dialog.element.isConnected, false)
+    assert.equal(dialog.state, 'idle')
+    host.appendChild = append
+    dialog.open(host)
+    doc.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape' }))
+    assert.equal(dialog.state, 'closed')
+    assert.equal(await dialog.result, null)
+})
+
+for (const fail of [false, true]) {
+    test('cancel before append completes stays terminal even on late failure: ' + fail, async t => {
+        const doc = page(t)
+        const host = doc.querySelector('main')
+        const dialog = new CropperDialog('pending.png', { ownerDocument: doc })
+        t.after(() => dialog.destroy())
+        const append = host.appendChild.bind(host)
+        host.appendChild = node => {
+            dialog.cancel()
+            append(node)
+            if (fail) throw new Error('late error')
+            return node
+        }
+        if (fail) assert.throws(() => dialog.open(host), /late error/)
+        else dialog.open(host)
+        assert.equal(await dialog.result, null)
+        assert.equal(dialog.state, 'closed')
+        assert.equal(dialog.element.isConnected, false)
+    })
+}
+
+test('failed abort listener registration immediately releases the owned Blob URL', async t => {
+    const doc = page(t)
+    const view = doc.defaultView
+    const failure = new Error('registration failed')
+    const revoked = []
+    view.URL.createObjectURL = () => 'blob:owned'
+    view.URL.revokeObjectURL = url => revoked.push(url)
+    const add = view.AbortSignal.prototype.addEventListener
+    t.mock.method(view.AbortSignal.prototype, 'addEventListener', function (type, ...args) {
+        add.call(this, type, ...args)
+        if (type === 'abort') throw failure
+    })
+    const cropper = new Cropper({ ownerDocument: doc, source: new Blob(['image']) })
+    t.after(() => cropper.destroy())
+    const { error } = await new Promise(resolve => cropper.once('error', resolve))
+    assert.equal(error, failure)
+    assert.deepEqual(revoked, ['blob:owned'])
+    cropper.destroy()
+    assert.deepEqual(revoked, ['blob:owned'])
+})
