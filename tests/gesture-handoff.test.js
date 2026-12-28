@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-import { DragHandler, PinchZoomHandler } from '../src/index.js'
+import { DragHandler, PinchZoomHandler, WheelZoomHandler } from '../src/index.js'
 
 test('second contact hands drag to pinch, respecting the pivot and maximum scale', t => {
     const { window } = new JSDOM('<main></main>')
@@ -48,4 +48,86 @@ test('second contact hands drag to pinch, respecting the pivot and maximum scale
     assert.equal(capture.size, 0)
     send('pointermove', { ...first, ...point(0, 0) })
     assert.equal(transforms.length, 3)
+})
+
+test('disabling a handler cancels the gesture and cannot revive it on re-enable', t => {
+    const { window } = new JSDOM('<main></main>')
+    const viewport = window.document.querySelector('main')
+    const capture = new Set()
+    viewport.setPointerCapture = id => capture.add(id)
+    viewport.hasPointerCapture = id => capture.has(id)
+    viewport.releasePointerCapture = id => capture.delete(id)
+    const changes = []
+    const context = {
+        viewportElement: viewport, limits: { minScale: 0.5, maxScale: 2 },
+        getTransform: () => ({ x: 0, y: 0, scale: 1, rotation: 0 }),
+        setTransform: value => changes.push(value),
+    }
+    const drag = new DragHandler()
+    const pinch = new PinchZoomHandler()
+    drag.attach(context)
+    pinch.attach(context)
+    t.after(() => { drag.detach(); pinch.detach(); window.close() })
+    const send = (type, data) => {
+        const event = new window.Event(type, { cancelable: true })
+        viewport.dispatchEvent(Object.assign(event, data))
+        return event.defaultPrevented
+    }
+    const pointer = { pointerId: 7, button: 0, clientX: 10, clientY: 10 }
+    const fingers = x => ({ touches: [pointer, { clientX: x, clientY: 10 }] })
+    assert.ok(send('pointerdown', pointer))
+    drag.enabled = false
+    assert.equal(capture.size, 0)
+    drag.enabled = true
+    send('pointermove', { ...pointer, clientX: 20 })
+    assert.equal(changes.length, 0)
+    assert.ok(send('touchstart', fingers(20)))
+    pinch.enabled = false
+    assert.equal(send('touchmove', fingers(25)), false)
+    pinch.enabled = true
+    assert.equal(send('touchmove', fingers(30)), false)
+    assert.equal(changes.length, 0)
+    assert.ok(send('touchstart', fingers(20)))
+    send('touchmove', fingers(30))
+    assert.equal(changes[0].scale, 2)
+})
+
+test('canceled gestures and failed pointer capture leave the viewport ready for a new drag', t => {
+    const { window } = new JSDOM('<main></main>')
+    const viewport = window.document.querySelector('main')
+    const changes = []
+    const context = {
+        viewportElement: viewport, limits: { minScale: 0.5, maxScale: 2 },
+        getTransform: () => ({ x: 0, y: 0, scale: 1, rotation: 0 }),
+        setTransform: value => changes.push(value),
+    }
+    const drag = new DragHandler()
+    const wheel = new WheelZoomHandler()
+    drag.attach(context)
+    wheel.attach(context)
+    t.after(() => { drag.detach(); wheel.detach(); window.close() })
+    const send = (type, id, canceled = false) => {
+        const event = new window.Event(type, { cancelable: true })
+        if (canceled) event.preventDefault()
+        viewport.dispatchEvent(Object.assign(event, {
+            pointerId: id, button: 0, clientX: type === 'pointermove' ? 20 : 10,
+            clientY: 10, deltaY: 100,
+        }))
+        return event.defaultPrevented
+    }
+    const captures = []
+    viewport.setPointerCapture = id => {
+        captures.push(id)
+        if (id === 2) throw new window.DOMException('Pointer expired', 'NotFoundError')
+    }
+    send('wheel', 1, true)
+    send('pointerdown', 1, true)
+    send('pointermove', 1)
+    send('pointerup', 1)
+    assert.equal(send('pointerdown', 2), false)
+    send('pointermove', 2)
+    assert.equal(send('pointerdown', 3), true)
+    send('pointermove', 3)
+    assert.deepEqual(captures, [2, 3])
+    assert.deepEqual(changes, [{ x: 10, y: 0, scale: 1, rotation: 0 }])
 })

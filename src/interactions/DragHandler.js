@@ -11,7 +11,14 @@ export class DragHandler {
     /** @type {number} */ #startTx = 0
     /** @type {number} */ #startTy = 0
     /** @type {number | null} */ #pointerId = null
-    enabled = true
+    #enabled = true
+
+    get enabled() { return this.#enabled }
+
+    set enabled(value) {
+        this.#enabled = value
+        if (!value) this.#cancelDrag()
+    }
 
     // Bound listeners for cleanup
     /** @type {(e: PointerEvent) => void} */ #onDown
@@ -41,17 +48,13 @@ export class DragHandler {
     detach() {
         if (!this.#ctx) return
         const el = this.#ctx.viewportElement
-        if (this.#pointerId !== null && el.hasPointerCapture?.(this.#pointerId)) {
-            el.releasePointerCapture(this.#pointerId)
-        }
+        this.#cancelDrag()
         el.removeEventListener('pointerdown', this.#onDown)
         el.removeEventListener('pointermove', this.#onMove)
         el.removeEventListener('pointerup', this.#onUp)
         el.removeEventListener('pointercancel', this.#onUp)
         el.removeEventListener('lostpointercapture', this.#onUp)
         this.#ctx = null
-        this.#dragging = false
-        this.#pointerId = null
     }
 
     /** @param {PointerEvent} e */
@@ -63,7 +66,7 @@ export class DragHandler {
             this.#cancelDrag()
             return
         }
-        if (this.#dragging) return
+        if (e.defaultPrevented || this.#dragging) return
         this.#dragging = true
         this.#pointerId = e.pointerId
         this.#startX = e.clientX
@@ -71,7 +74,13 @@ export class DragHandler {
         const t = this.#ctx.getTransform()
         this.#startTx = t.x
         this.#startTy = t.y
-        this.#ctx.viewportElement.setPointerCapture(e.pointerId)
+        try {
+            this.#ctx.viewportElement.setPointerCapture(e.pointerId)
+        } catch {
+            // The pointer or viewport can disappear during pointerdown.
+            this.#cancelDrag()
+            return
+        }
         e.preventDefault()
     }
 
