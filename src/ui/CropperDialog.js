@@ -55,11 +55,14 @@ function handleDocumentKeydown(event, openDialogs) {
 function registerOpenDialog(dialog, document) {
     let state = dialogStates.get(document)
     if (!state) {
-        const dialogs = []
+        // Publish the stack entry before registration so open() can unwind
+        // a partial listener install through the normal removal path.
+        const dialogs = [dialog]
         const handler = event => handleDocumentKeydown(event, dialogs)
         state = { dialogs, handler }
         dialogStates.set(document, state)
         document.addEventListener('keydown', handler)
+        return
     }
     state.dialogs.push(dialog)
 }
@@ -237,8 +240,9 @@ export class CropperDialog {
         this.#previousFocus = isHTMLElement(active) ? active : null
         // A connection callback can open another dialog or settle this one.
         this.#state = 'open'
-        registerOpenDialog(this, document)
         try {
+            registerOpenDialog(this, document)
+            if (this.#settled) return this
             container.appendChild(this.#overlay)
         } catch (error) {
             if (!this.#settled) {

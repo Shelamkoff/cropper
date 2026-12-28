@@ -343,3 +343,26 @@ test('failed abort listener registration immediately releases the owned Blob URL
     cropper.destroy()
     assert.deepEqual(revoked, ['blob:owned'])
 })
+
+test('failed document key registration rolls back the dialog and allows a working retry', async t => {
+    const doc = page(t)
+    const dialog = new CropperDialog('portrait.png', { ownerDocument: doc })
+    t.after(() => dialog.destroy())
+    const add = doc.addEventListener.bind(doc)
+    const failure = new Error('registration failed')
+    let fail = true
+    t.mock.method(doc, 'addEventListener', (name, ...args) => {
+        if (name === 'keydown' && fail) {
+            fail = false
+            throw failure
+        }
+        add(name, ...args)
+    })
+    assert.throws(() => dialog.open(), error => error === failure)
+    assert.equal(dialog.state, 'idle')
+    assert.equal(dialog.element.isConnected, false)
+    dialog.open()
+    doc.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape' }))
+    assert.equal(dialog.state, 'closed')
+    assert.equal(await dialog.result, null)
+})
