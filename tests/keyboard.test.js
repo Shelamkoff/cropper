@@ -70,3 +70,30 @@ test('shortcuts, composition and canceled keys leave the crop unchanged', () => 
     assert.deepEqual(updates, [])
     keyboard.detach()
 })
+
+test('embedded controls keep their own text and navigation keys, including in shadow DOM', async t => {
+    const { JSDOM } = await import('jsdom')
+    const { window } = new JSDOM('<main><input><div contenteditable="true"><span></span></div><div id="host"></div></main>')
+    const viewportElement = window.document.querySelector('main')
+    const shadow = viewportElement.querySelector('#host').attachShadow({ mode: 'open' })
+    shadow.innerHTML = '<textarea></textarea>'
+    const keyboard = new KeyboardHandler()
+    const updates = []
+    keyboard.attach({
+        viewportElement,
+        limits: { allowRotation: true },
+        getTransform: () => ({ x: 0, y: 0, scale: 1, rotation: 0 }),
+        setTransform: next => updates.push(next),
+    })
+    t.after(() => { keyboard.detach(); window.close() })
+    const press = (target, key) => target.dispatchEvent(new window.KeyboardEvent('keydown', {
+        key, bubbles: true, cancelable: true, composed: true,
+    }))
+    for (const field of [viewportElement.querySelector('input'), viewportElement.querySelector('span'), shadow.firstChild]) {
+        assert.equal(press(field, 'r'), true)
+        assert.equal(press(field, 'ArrowLeft'), true)
+    }
+    assert.deepEqual(updates, [])
+    assert.equal(press(viewportElement, 'r'), false)
+    assert.equal(updates[0].rotation, 15)
+})

@@ -12,6 +12,8 @@ export class DragHandler {
     /** @type {number} */ #lastY = 0
     /** @type {number | null} */ #pointerId = null
     #enabled = true
+    /** @type {Document | null} */ #dragDocument = null
+    #onBlur = () => this.#cancelDrag()
 
     get enabled() { return this.#enabled }
 
@@ -79,6 +81,12 @@ export class DragHandler {
             this.#cancelDrag()
             return
         }
+        // Capture can be declined without throwing. A release outside the
+        // viewport or focus loss must still end the gesture.
+        this.#dragDocument = this.#ctx.viewportElement.ownerDocument
+        this.#dragDocument?.addEventListener('pointerup', this.#onUp, true)
+        this.#dragDocument?.addEventListener('pointercancel', this.#onUp, true)
+        this.#dragDocument?.defaultView?.addEventListener('blur', this.#onBlur)
         e.preventDefault()
     }
 
@@ -108,6 +116,10 @@ export class DragHandler {
     }
 
     #cancelDrag() {
+        this.#dragDocument?.removeEventListener('pointerup', this.#onUp, true)
+        this.#dragDocument?.removeEventListener('pointercancel', this.#onUp, true)
+        this.#dragDocument?.defaultView?.removeEventListener('blur', this.#onBlur)
+        this.#dragDocument = null
         if (this.#ctx && this.#pointerId !== null) {
             const el = this.#ctx.viewportElement
             try {

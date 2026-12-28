@@ -275,3 +275,34 @@ test('pinch snapshots support transforms exposed through prototype getters', t =
     send('touchmove', pair(40))
     assert.deepEqual(changes.at(-1), { x: 4, y: 8, scale: 2, rotation: 90 })
 })
+
+test('a silently refused pointer capture cannot strand a drag or pan on hover', t => {
+    const { window } = new JSDOM('<main></main>')
+    const viewport = window.document.querySelector('main')
+    viewport.getBoundingClientRect = () => new window.DOMRect(0, 0, 200, 200)
+    let captured = null
+    viewport.setPointerCapture = id => { if (id === 2) captured = id }
+    viewport.hasPointerCapture = id => captured === id
+    viewport.releasePointerCapture = () => { captured = null }
+    const drag = new DragHandler()
+    const updates = []
+    drag.attach({
+        viewportElement: viewport,
+        getTransform: () => ({ x: 0, y: 0, scale: 1, rotation: 0 }),
+        setTransform: value => updates.push(value),
+    })
+    t.after(() => { drag.detach(); window.close() })
+    const send = (type, pointerId, clientX) => viewport.dispatchEvent(Object.assign(
+        new window.MouseEvent(type, { clientX, cancelable: true }), { pointerId },
+    ))
+    send('pointerdown', 1, 10)
+    // Without capture the release goes to a sibling, outside the viewport.
+    window.document.body.dispatchEvent(Object.assign(
+        new window.MouseEvent('pointerup', { bubbles: true }), { pointerId: 1 },
+    ))
+    send('pointermove', 1, 50)
+    assert.deepEqual(updates, [])
+    send('pointerdown', 2, 20)
+    send('pointermove', 2, 25)
+    assert.deepEqual(updates, [{ x: 5, y: 0, scale: 1, rotation: 0 }])
+})
