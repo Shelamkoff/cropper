@@ -61,17 +61,16 @@ export class PinchZoomHandler {
     /** @param {TouchEvent} e */
     #handleStart(e) {
         if (!this.enabled || !this.#ctx || e.touches.length < 2) return
-        e.preventDefault()
-        this.#active = true
-
-        const { distance, midpoint } = this.#measure(e, this.#ctx)
-
-        this.#startDist = distance
-        if (this.#startDist <= 0) {
+        if (e.defaultPrevented) {
             this.#active = false
             return
         }
-        this.#startMid = midpoint
+        const pair = this.#measure(e, this.#ctx)
+        this.#active = !!pair && pair.distance > 0
+        if (!pair || !this.#active) return
+        e.preventDefault()
+        this.#startDist = pair.distance
+        this.#startMid = pair.midpoint
 
         const t = this.#ctx.getTransform()
         this.#startScale = t.scale
@@ -80,10 +79,14 @@ export class PinchZoomHandler {
 
     /** @param {TouchEvent} e */
     #handleMove(e) {
-        if (!this.#active || !this.#ctx || e.touches.length < 2) return
+        if (!this.#active || !this.#ctx || e.defaultPrevented || e.touches.length < 2) return
+        const pair = this.#measure(e, this.#ctx)
+        if (!pair) {
+            this.#active = false
+            return
+        }
         e.preventDefault()
-
-        const { distance, midpoint } = this.#measure(e, this.#ctx)
+        const { distance, midpoint } = pair
 
         const { limits } = this.#ctx
 
@@ -105,7 +108,7 @@ export class PinchZoomHandler {
 
     /** @param {TouchEvent} e */
     #handleEnd(e) {
-        if (e.touches.length >= 2) {
+        if (this.#active && e.touches.length >= 2) {
             this.#handleStart(e)
             return
         }
@@ -114,9 +117,15 @@ export class PinchZoomHandler {
 
     /** @param {TouchEvent} event @param {import('../types.d.ts').InteractionContext} ctx */
     #measure(event, ctx) {
+        // touches spans the document. The two contacts may start on
+        // different descendants, so targetTouches is too narrow.
+        const touches = Array.from(event.touches).filter(touch =>
+            !touch.target || ctx.viewportElement.contains(touch.target),
+        )
+        if (touches.length < 2) return null
         const local = viewportCoordinates(ctx)
-        const a = local(event.touches[0])
-        const b = local(event.touches[1])
+        const a = local(touches[0])
+        const b = local(touches[1])
         return {
             distance: Math.hypot(a.x - b.x, a.y - b.y),
             midpoint: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },

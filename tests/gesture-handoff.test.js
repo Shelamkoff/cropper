@@ -167,3 +167,49 @@ for (const gesture of ['drag', 'wheel', 'pinch']) {
         }
     })
 }
+
+function pinchFixture(t) {
+    const { window } = new JSDOM('<main><span></span></main><aside></aside>')
+    const viewport = window.document.querySelector('main')
+    const pinch = new PinchZoomHandler()
+    const changes = []
+    pinch.attach({
+        viewportElement: viewport, limits: { minScale: 0.5, maxScale: 4 },
+        getTransform: () => ({ x: 0, y: 0, scale: 1, rotation: 0 }),
+        setTransform: value => changes.push(value),
+    })
+    t.after(() => { pinch.detach(); window.close() })
+    const send = (type, touches, consumed = false) => {
+        const event = new window.Event(type, { cancelable: true })
+        if (consumed) event.preventDefault()
+        viewport.dispatchEvent(Object.assign(event, { touches }))
+        return event.defaultPrevented
+    }
+    const contact = (selector, clientX) => ({ target: window.document.querySelector(selector), clientX, clientY: 0 })
+    return { send, changes, contact }
+}
+
+test('a contact outside the viewport cannot initiate or extend a pinch', t => {
+    const { send, changes, contact } = pinchFixture(t)
+    const outside = contact('aside', 90)
+    const first = contact('span', 0)
+    assert.equal(send('touchstart', [outside, first]), false)
+    assert.ok(send('touchstart', [outside, first, contact('main', 10)]))
+    send('touchmove', [outside, first, contact('main', 20)])
+    assert.deepEqual(changes, [{ x: 0, y: 0, scale: 2, rotation: 0 }])
+    send('touchend', [outside, first])
+    assert.equal(send('touchmove', [outside, contact('span', 5)]), false)
+    assert.equal(changes.length, 1)
+})
+
+test('pinch respects touch starts and moves already consumed by a host gesture', t => {
+    const { send, changes, contact } = pinchFixture(t)
+    const pair = gap => [contact('main', 0), contact('main', gap)]
+    send('touchstart', pair(10), true)
+    send('touchmove', pair(20))
+    send('touchstart', pair(10))
+    send('touchmove', pair(30), true)
+    assert.equal(changes.length, 0)
+    send('touchmove', pair(20))
+    assert.equal(changes[0].scale, 2)
+})
