@@ -1,3 +1,4 @@
+import { viewportCoordinates } from './coordinates.js'
 import { clamp } from '../utils.js'
 
 /**
@@ -63,16 +64,14 @@ export class PinchZoomHandler {
         e.preventDefault()
         this.#active = true
 
-        const rect = this.#ctx.viewportElement.getBoundingClientRect()
-        const t1 = e.touches[0]
-        const t2 = e.touches[1]
+        const { distance, midpoint } = this.#measure(e, this.#ctx)
 
-        this.#startDist = this.#distance(t1, t2)
+        this.#startDist = distance
         if (this.#startDist <= 0) {
             this.#active = false
             return
         }
-        this.#startMid = this.#midpoint(t1, t2, rect)
+        this.#startMid = midpoint
 
         const t = this.#ctx.getTransform()
         this.#startScale = t.scale
@@ -84,21 +83,17 @@ export class PinchZoomHandler {
         if (!this.#active || !this.#ctx || e.touches.length < 2) return
         e.preventDefault()
 
-        const rect = this.#ctx.viewportElement.getBoundingClientRect()
-        const t1 = e.touches[0]
-        const t2 = e.touches[1]
+        const { distance, midpoint } = this.#measure(e, this.#ctx)
 
-        const dist = this.#distance(t1, t2)
-        const mid = this.#midpoint(t1, t2, rect)
         const { limits } = this.#ctx
 
-        const ratio = dist / this.#startDist
+        const ratio = distance / this.#startDist
         const newScale = clamp(this.#startScale * ratio, limits.minScale, limits.maxScale)
         const actualRatio = newScale / this.#startScale
 
         // Pan: midpoint movement + zoom pivot adjustment
-        const dx = mid.x - this.#startMid.x
-        const dy = mid.y - this.#startMid.y
+        const dx = midpoint.x - this.#startMid.x
+        const dy = midpoint.y - this.#startMid.y
 
         this.#ctx.setTransform({
             x: this.#startMid.x - (this.#startMid.x - this.#startOffset.x) * actualRatio + dx,
@@ -117,25 +112,14 @@ export class PinchZoomHandler {
         this.#active = false
     }
 
-    /**
-     * @param {Touch} a
-     * @param {Touch} b
-     * @returns {number}
-     */
-    #distance(a, b) {
-        return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
-    }
-
-    /**
-     * @param {Touch} a
-     * @param {Touch} b
-     * @param {DOMRect} rect
-     * @returns {{ x: number, y: number }}
-     */
-    #midpoint(a, b, rect) {
+    /** @param {TouchEvent} event @param {import('../types.d.ts').InteractionContext} ctx */
+    #measure(event, ctx) {
+        const local = viewportCoordinates(ctx)
+        const a = local(event.touches[0])
+        const b = local(event.touches[1])
         return {
-            x: (a.clientX + b.clientX) / 2 - rect.left,
-            y: (a.clientY + b.clientY) / 2 - rect.top,
+            distance: Math.hypot(a.x - b.x, a.y - b.y),
+            midpoint: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
         }
     }
 }

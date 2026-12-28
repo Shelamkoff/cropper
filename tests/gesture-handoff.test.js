@@ -131,3 +131,39 @@ test('canceled gestures and failed pointer capture leave the viewport ready for 
     assert.deepEqual(captures, [2, 3])
     assert.deepEqual(changes, [{ x: 10, y: 0, scale: 1, rotation: 0 }])
 })
+
+for (const gesture of ['drag', 'wheel', 'pinch']) {
+    test(gesture + ' uses local crop coordinates inside a non-uniformly scaled container', t => {
+        const { window } = new JSDOM('<main></main>')
+        const viewport = window.document.querySelector('main')
+        viewport.getBoundingClientRect = () => new window.DOMRect(30, 50, 400, 50)
+        viewport.setPointerCapture = () => {}
+        const handler = gesture === 'drag' ? new DragHandler()
+            : gesture === 'wheel' ? new WheelZoomHandler({ zoomFactor: 0.5 }) : new PinchZoomHandler()
+        let transform = { x: 0, y: 0, scale: 1, rotation: 0 }
+        handler.attach({
+            viewportElement: viewport, viewportSize: { width: 200, height: 100 },
+            getTransform: () => transform, setTransform: value => { transform = value },
+            limits: { minScale: 0.25, maxScale: 4 },
+        })
+        t.after(() => { handler.detach(); window.close() })
+        const point = (x, y) => ({ clientX: 30 + x * 2, clientY: 50 + y / 2 })
+        const send = (type, options) => viewport.dispatchEvent(Object.assign(
+            new window.Event(type, { cancelable: true }), options))
+        if (gesture === 'drag') {
+            send('pointerdown', { button: 0, pointerId: 1, ...point(80, 40) })
+            send('pointermove', { pointerId: 1, ...point(100, 50) })
+            assert.deepEqual(transform, { x: 20, y: 10, scale: 1, rotation: 0 })
+        } else {
+            if (gesture === 'wheel') {
+                send('wheel', { deltaY: -10, ...point(80, 40) })
+            } else {
+                // Both segments are centred at (80,40). The fingers turn
+                // through 90 degrees while the logical distance grows 40 -> 60.
+                send('touchstart', { touches: [point(60, 40), point(100, 40)] })
+                send('touchmove', { touches: [point(80, 10), point(80, 70)] })
+            }
+            assert.deepEqual(transform, { x: -40, y: -20, scale: 1.5, rotation: 0 })
+        }
+    })
+}

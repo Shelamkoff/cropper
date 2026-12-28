@@ -1,3 +1,5 @@
+import { viewportCoordinates } from './coordinates.js'
+
 /**
  * Drag/pan interaction — pointer-based with capture.
  *
@@ -69,8 +71,9 @@ export class DragHandler {
         if (e.defaultPrevented || this.#dragging) return
         this.#dragging = true
         this.#pointerId = e.pointerId
-        this.#startX = e.clientX
-        this.#startY = e.clientY
+        const point = viewportCoordinates(this.#ctx)(e)
+        this.#startX = point.x
+        this.#startY = point.y
         const t = this.#ctx.getTransform()
         this.#startTx = t.x
         this.#startTy = t.y
@@ -87,8 +90,9 @@ export class DragHandler {
     /** @param {PointerEvent} e */
     #handleMove(e) {
         if (!this.#dragging || !this.#ctx || e.pointerId !== this.#pointerId) return
-        const dx = e.clientX - this.#startX
-        const dy = e.clientY - this.#startY
+        const point = viewportCoordinates(this.#ctx)(e)
+        const dx = point.x - this.#startX
+        const dy = point.y - this.#startY
         const t = this.#ctx.getTransform()
         this.#ctx.setTransform({
             x: this.#startTx + dx,

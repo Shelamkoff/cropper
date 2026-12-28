@@ -1,3 +1,4 @@
+import { viewportCoordinates } from './coordinates.js'
 import { clamp } from '../utils.js'
 
 /**
@@ -49,9 +50,7 @@ export class WheelZoomHandler {
         const newScale = clamp(t.scale * multiplier, limits.minScale, limits.maxScale)
 
         // Zoom toward cursor
-        const rect = this.#ctx.viewportElement.getBoundingClientRect()
-        const pivotX = e.clientX - rect.left
-        const pivotY = e.clientY - rect.top
+        const { x: pivotX, y: pivotY } = viewportCoordinates(this.#ctx)(e)
 
         const ratio = newScale / t.scale
         this.#ctx.setTransform({
