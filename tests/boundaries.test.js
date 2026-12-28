@@ -49,3 +49,28 @@ test('renderer rejects unsafe output before allocating a canvas', async () => {
     outputConfig: { width: 100, fillColor: '' },
   }), TypeError)
 })
+
+test('a synchronous PNG fallback failure rejects the pending render after an async encoder failure', async () => {
+  const failure = new DOMException('Canvas is no longer available', 'InvalidStateError')
+  const context = { save() {}, restore() {}, fillRect() {}, translate() {}, scale() {}, drawImage() {} }
+  let finish
+  const canvas = {
+    getContext: () => context,
+    toBlob(callback, format) {
+      if (format === 'image/png') throw failure
+      finish = callback
+    },
+  }
+  const result = new Renderer().render({
+    ownerDocument: { createElement: () => canvas },
+    image: { naturalWidth: 100, naturalHeight: 100 },
+    transform: { x: 0, y: 0, scale: 1, rotation: 0 },
+    clipRegion: { type: 'rect', cx: 50, cy: 50, rx: 50, ry: 50 },
+    fitScale: 1,
+    outputConfig: { width: 100, format: 'image/webp' },
+  })
+  // Native encoders call back after the initial render stack has unwound.
+  await Promise.resolve()
+  assert.doesNotThrow(() => finish(null))
+  await assert.rejects(result, error => error === failure)
+})

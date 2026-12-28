@@ -112,22 +112,12 @@ export class Renderer {
             ctx.restore()
         }
 
-        return await new Promise((resolve, reject) => {
-            canvas.toBlob(
-                (blob) => {
-                    if (blob) { resolve(blob); return }
-                    // Fallback to PNG
-                    canvas.toBlob(
-                        (pngBlob) => {
-                            if (pngBlob) resolve(pngBlob)
-                            else reject(new Error('Failed to create image blob'))
-                        },
-                        'image/png',
-                    )
-                },
-                format,
-                quality,
-            )
-        })
+        // Each encoder needs its own promise boundary. A synchronous error
+        // from the fallback may occur long after the first callback was queued.
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, format, quality))
+        if (blob) return blob
+        const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+        if (!png) throw new Error('Failed to create image blob')
+        return png
     }
 }
