@@ -391,3 +391,64 @@ test('aborting during key registration releases the late document listener', asy
     assert.equal(dialog.state, 'closed')
     assert.equal(listeners.size, 0)
 })
+
+test('cropper initializes with the image and host supplied by class getters', async t => {
+    const doc = decodedImagePage(t)
+    const host = doc.querySelector('main')
+    let reads = 0
+    class Settings {
+        get source() { reads++; return 'photo.png' }
+        get container() { return host }
+        get theme() { return 'light' }
+    }
+
+    const cropper = new Cropper(new Settings())
+    t.after(() => cropper.destroy())
+    await new Promise((resolve, reject) => {
+        cropper.once('ready', resolve)
+        cropper.once('error', ({ error }) => reject(error))
+    })
+    assert.equal(cropper.element.parentNode, host)
+    assert.equal(cropper.element.classList.contains('oe-theme-light'), true)
+    assert.equal(reads, 1)
+})
+
+test('a dialog uses the same cancellation signal throughout its lifetime', async t => {
+    const doc = decodedImagePage(t)
+    const owner = new doc.defaultView.AbortController()
+    const other = new doc.defaultView.AbortController()
+    let reads = 0
+    const dialog = new CropperDialog('photo.png', {
+        ownerDocument: doc,
+        get signal() { return ++reads === 1 ? owner.signal : other.signal },
+    }).open()
+    t.after(() => dialog.destroy())
+    owner.abort()
+    assert.equal(dialog.state, 'closed')
+    assert.equal(await dialog.result, null)
+    assert.equal(reads, 1)
+})
+
+test('inherited size and transform fields determine the initial crop', async t => {
+    const doc = decodedImagePage(t)
+    class Size {
+        get width() { return 200 }
+        get height() { return 200 }
+    }
+    class Limits {
+        get maxScale() { return 2 }
+    }
+    class InitialTransform {
+        get scale() { return 3 }
+    }
+    const cropper = new Cropper({
+        ownerDocument: doc, source: 'portrait.png', viewportSize: new Size(),
+        limits: new Limits(), initialTransform: new InitialTransform(),
+    })
+    t.after(() => cropper.destroy())
+    await new Promise((resolve, reject) => {
+        cropper.once('ready', resolve)
+        cropper.once('error', ({ error }) => reject(error))
+    })
+    assert.deepEqual(cropper.getTransform(), { x: 0, y: 50, scale: 2, rotation: 0 })
+})

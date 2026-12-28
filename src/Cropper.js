@@ -1,4 +1,5 @@
 import { EventBus } from '@shelamkoff/event-bus'
+import { readOptions } from './options.js'
 import { TransformState } from './TransformState.js'
 import { Viewport } from './Viewport.js'
 import { Renderer, setFillColor } from './Renderer.js'
@@ -64,6 +65,7 @@ export class Cropper {
      */
     constructor(options) {
         if (!isConfigObject(options)) throw new TypeError('Cropper options must be an object')
+        options = readOptions(options, ['source', 'container'])
         const validSource = (typeof options.source === 'string' && options.source.trim() !== '')
             || isBlob(options.source)
             || isImageElement(options.source)
@@ -100,16 +102,8 @@ export class Cropper {
         }
         this.#options = {
             ...options,
-            viewportSize: typeof options.viewportSize === 'object' && options.viewportSize !== null
-                ? { ...options.viewportSize }
-                : options.viewportSize,
-            shape: options.shape ? { ...options.shape } : undefined,
-            output: options.output ? { ...options.output } : undefined,
-            limits: options.limits ? { ...options.limits } : undefined,
-            initialTransform: options.initialTransform ? { ...options.initialTransform } : undefined,
             interactions: options.interactions ? [...options.interactions] : undefined,
             customInteractions: options.customInteractions ? [...options.customInteractions] : undefined,
-            locale: options.locale ? { ...options.locale } : undefined,
         }
         this.#mountContainer = this.#options.container ?? null
         this.#events = new EventBus()
