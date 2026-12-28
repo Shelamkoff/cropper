@@ -61,7 +61,14 @@ export class Viewport {
             this.#fitScale = calcFitScale(this.#imageNaturalSize, this.#size)
             this.#onResize?.(this.#size)
         })
-        this.#resizeObserver.observe(this.#el)
+        try {
+            this.#resizeObserver.observe(this.#el)
+        } catch (error) {
+            // The caller still owns the shape until construction succeeds.
+            this.#destroyed = true
+            try { this.#resizeObserver.disconnect() } catch { /* preserve the setup failure */ }
+            throw error
+        }
     }
 
     /** The viewport DOM element. */
@@ -119,13 +126,14 @@ export class Viewport {
     destroy() {
         if (this.#destroyed) return
         this.#destroyed = true
-        this.#resizeObserver?.disconnect()
+        const observer = this.#resizeObserver
         this.#resizeObserver = null
         this.#onResize = null
         try {
-            this.#shape.destroy()
+            observer?.disconnect()
         } finally {
-            this.#el.remove()
+            try { this.#shape.destroy() }
+            finally { this.#el.remove() }
         }
     }
 }

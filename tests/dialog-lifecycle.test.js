@@ -178,3 +178,108 @@ for (const event of ['load', 'error']) {
         assert.deepEqual(events, [])
     })
 }
+
+test('failed viewport observation releases the partial registration and reports the original error', async t => {
+    const doc = decodedImagePage(t)
+    const failure = new Error('registration failed')
+    const observed = new Set()
+    doc.defaultView.ResizeObserver = class {
+        observe(node) { observed.add(node); throw failure }
+        disconnect() { observed.clear() }
+    }
+    const cropper = new Cropper({ container: doc.querySelector('main'), source: 'portrait.png' })
+    t.after(() => cropper.destroy())
+    const { error } = await new Promise(resolve => cropper.once('error', resolve))
+    assert.equal(error, failure)
+    assert.equal(observed.size, 0)
+    assert.equal(cropper.ready, false)
+})
+
+test('a disconnect failure cannot strand the viewport or its custom mask', async t => {
+    const doc = decodedImagePage(t)
+    const host = doc.querySelector('main')
+    const failure = new Error('disconnect failed')
+    doc.defaultView.ResizeObserver = class {
+        observe() {}
+        disconnect() { throw failure }
+    }
+    const errors = []
+    t.mock.method(console, 'error', (message, error) => errors.push(error))
+    let released = 0
+    const cropper = new Cropper({
+        container: host, source: 'portrait.png',
+        shapeStrategy: {
+            renderMask: () => doc.createElement('div'),
+            getClipRegion() {},
+            update() {},
+            destroy() { released++ },
+        },
+    })
+    await new Promise(resolve => cropper.once('ready', resolve))
+    cropper.destroy()
+    cropper.destroy()
+    assert.equal(host.childElementCount, 0)
+    assert.equal(released, 1)
+    assert.deepEqual(errors, [failure])
+})
+
+test('a deferred Blob source assignment failure revokes its URL and reaches the error subscriber', async t => {
+    const doc = page(t)
+    const view = doc.defaultView
+    const failure = new Error('source was rejected')
+    const revoked = []
+    view.URL.createObjectURL = () => 'blob:fixture'
+    view.URL.revokeObjectURL = url => revoked.push(url)
+    let start
+    view.setTimeout = callback => { start = callback; return 0 }
+    Object.defineProperty(view.HTMLImageElement.prototype, 'src', {
+        set() { throw failure },
+    })
+    const cropper = new Cropper({ ownerDocument: doc, source: new Blob(['image']) })
+    t.after(() => cropper.destroy())
+    const errors = []
+    cropper.once('error', ({ error }) => errors.push(error))
+    start()
+    await Promise.resolve()
+    cropper.destroy()
+    assert.deepEqual(errors, [failure])
+    assert.deepEqual(revoked, ['blob:fixture'])
+})
+
+test('a timer registration error cannot leak an unsubmitted Blob URL', async t => {
+    const doc = page(t)
+    const view = doc.defaultView
+    const failure = new Error('timer unavailable')
+    const revoked = []
+    view.URL.createObjectURL = () => 'blob:pending'
+    view.URL.revokeObjectURL = url => revoked.push(url)
+    view.setTimeout = () => { throw failure }
+    const cropper = new Cropper({ ownerDocument: doc, source: new Blob(['image']) })
+    t.after(() => cropper.destroy())
+    const { error } = await new Promise(resolve => cropper.once('error', resolve))
+    assert.equal(error, failure)
+    assert.deepEqual(revoked, ['blob:pending'])
+})
+
+test('failed listener registration on a borrowed image leaves no pending load handlers', async t => {
+    const doc = page(t)
+    const source = doc.createElement('img')
+    const failure = new Error('registration failed')
+    const active = new Set()
+    const add = source.addEventListener.bind(source)
+    const remove = source.removeEventListener.bind(source)
+    source.addEventListener = (name, handler) => {
+        add(name, handler)
+        active.add(handler)
+        if (name === 'error') throw failure
+    }
+    source.removeEventListener = (name, handler) => {
+        active.delete(handler)
+        remove(name, handler)
+    }
+    const cropper = new Cropper({ ownerDocument: doc, source })
+    t.after(() => cropper.destroy())
+    const { error } = await new Promise(resolve => cropper.once('error', resolve))
+    assert.equal(error, failure)
+    assert.equal(active.size, 0)
+})

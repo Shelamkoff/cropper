@@ -108,9 +108,17 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
                 element.removeEventListener('error', onError)
                 signal?.removeEventListener('abort', onAbort)
             }
-            element.addEventListener('load', onLoad)
-            element.addEventListener('error', onError)
-            signal?.addEventListener('abort', onAbort, { once: true })
+            try {
+                element.addEventListener('load', onLoad)
+                if (!settled) element.addEventListener('error', onError)
+                if (!settled) signal?.addEventListener('abort', onAbort, { once: true })
+            } catch (error) {
+                settled = true
+                reject(error)
+            }
+            // Registration can partially succeed before throwing or dispatching.
+            if (settled) unbind()
+            else if (signal?.aborted) onAbort()
         })
     }
 
@@ -175,13 +183,14 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
             unbind()
             resolve({ image: img, cleanup })
         }
-        img.onerror = () => {
+        const fail = error => {
             if (settled) return
             settled = true
+            reject(error)
             unbind()
             cleanup()
-            reject(new Error('Failed to load image'))
         }
+        img.onerror = () => fail(new Error('Failed to load image'))
 
         if (element) {
             if (element.crossOrigin !== null) img.crossOrigin = element.crossOrigin
@@ -192,7 +201,10 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
         signal?.addEventListener('abort', onAbort, { once: true })
         const start = () => {
             if (settled) return
-            img.src = url
+            try { img.src = url } catch (error) {
+                fail(error)
+                return
+            }
             // Cached data/blob URLs may become complete synchronously without a
             // later load task under virtual-time/headless scheduling.
             if (img.complete) {
@@ -204,8 +216,10 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
         }
         // A host may close several dialogs in one turn. Start local decoding
         // only after those cancellations have released their URLs.
-        if (ownsUrl) pendingStart = view.setTimeout(start, 0)
-        else start()
+        if (ownsUrl) {
+            try { pendingStart = view.setTimeout(start, 0) }
+            catch (error) { fail(error) }
+        } else start()
     })
 }
 
