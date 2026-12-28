@@ -366,3 +366,28 @@ test('failed document key registration rolls back the dialog and allows a workin
     assert.equal(dialog.state, 'closed')
     assert.equal(await dialog.result, null)
 })
+
+test('aborting during key registration releases the late document listener', async t => {
+    const doc = page(t)
+    const lifetime = new doc.defaultView.AbortController()
+    const dialog = new CropperDialog('portrait.png', { ownerDocument: doc, signal: lifetime.signal })
+    t.after(() => dialog.destroy())
+    const add = doc.addEventListener.bind(doc)
+    const remove = doc.removeEventListener.bind(doc)
+    const listeners = new Set()
+    t.mock.method(doc, 'addEventListener', (name, handler, ...options) => {
+        if (name === 'keydown') {
+            lifetime.abort()
+            listeners.add(handler)
+        }
+        add(name, handler, ...options)
+    })
+    t.mock.method(doc, 'removeEventListener', (name, handler, ...options) => {
+        if (name === 'keydown') listeners.delete(handler)
+        remove(name, handler, ...options)
+    })
+    dialog.open()
+    assert.equal(await dialog.result, null)
+    assert.equal(dialog.state, 'closed')
+    assert.equal(listeners.size, 0)
+})

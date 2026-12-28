@@ -61,7 +61,12 @@ function registerOpenDialog(dialog, document) {
         const handler = event => handleDocumentKeydown(event, dialogs)
         state = { dialogs, handler }
         dialogStates.set(document, state)
-        document.addEventListener('keydown', handler)
+        try {
+            document.addEventListener('keydown', handler)
+        } finally {
+            // A synchronous abort may retire this stack before the add completes.
+            if (dialogStates.get(document) !== state) document.removeEventListener('keydown', handler)
+        }
         return
     }
     state.dialogs.push(dialog)
