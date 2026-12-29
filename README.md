@@ -100,9 +100,11 @@ Calling `crop()` before `ready` rejects with `Image not loaded`.
 | `shapeStrategy` | `IShapeStrategy` | derived from `shape` | Custom mask and clip-region strategy. Overrides `shape`. |
 | `customInteractions` | `IInteractionHandler[]` | `[]` | Additional interaction handlers attached to the same context. |
 | `theme` | `'light' \| 'dark'` | `'dark'` | Component theme. |
-| `locale` | `Partial<CropperLocale>` | English labels | Overrides visible strings. |
+| `locale` | `Partial<CropperLocale>` | English labels | Overrides visible strings and the accessible crop area name (`viewportLabel`). |
 
 `CropperDialog` accepts the same options except `source` and `container`, plus `toolbar`, `confirmText`, `cancelText`, `title`, and an owner-provided `AbortSignal`.
+
+The keyboard-focusable crop area is exposed as a named group. Set `locale.viewportLabel` to localize its accessible name; missing or blank labels use “Image crop area”.
 
 In rectangular output, a circular crop fits the shorter side and is centered on the canvas. The surrounding area uses `fillColor`.
 

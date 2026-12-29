@@ -10,6 +10,7 @@ const options: CropperOptions = {
   ownerDocument: document,
   container: document.createElement('div'),
   shape: { type: 'rectangle', aspectRatio: 16 / 9 },
+  locale: { viewportLabel: 'Crop image preview' },
   output: { width: 640, height: 360, format: 'image/png' },
 }
 const cropper = new Cropper(options)

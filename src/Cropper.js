@@ -194,7 +194,10 @@ export class Cropper {
             this.#shape = null
             let viewport
             try {
-                viewport = new Viewport({ image, shape, size: this.#viewportSize, ownerDocument: this.#ownerDocument })
+                viewport = new Viewport({
+                    image, shape, size: this.#viewportSize, ownerDocument: this.#ownerDocument,
+                    label: this.#options.locale?.viewportLabel,
+                })
             } catch (error) {
                 try { shape.destroy() } catch { /* preserve the initialization error */ }
                 throw error

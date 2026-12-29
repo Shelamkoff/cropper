@@ -95,6 +95,8 @@ export interface CropperLocale {
     rotateLeft: string
     rotateRight: string
     reset: string
+    /** Accessible name of the keyboard crop area. Default: 'Image crop area'. */
+    viewportLabel?: string
 }
 
 // ── Options ────────────────────────────────────────────────

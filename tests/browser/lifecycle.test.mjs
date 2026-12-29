@@ -1231,3 +1231,67 @@ testInBrowser('closing the upper modal restores the exact focused control and th
     await page.evaluate(() => window.focusStack.first.result)
     assert.equal(await page.getByRole('button', { name: 'Open cropper' }).evaluate(element => element === document.activeElement), true)
 })
+
+
+testInBrowser('keyboard crop areas have a meaningful default or localized accessible name', async page => {
+    await page.evaluate(async () => {
+        const { Cropper, CropperDialog } = await import('/src/index.js')
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 100
+        const source = canvas.toDataURL()
+        const before = document.createElement('button')
+        before.id = 'crop-before'
+        before.textContent = 'Before crop areas'
+        document.body.append(before)
+        window.namedCroppers = []
+        for (const locale of [undefined, { viewportLabel: 'Área de recorte' }, { viewportLabel: '   ' }]) {
+            const host = document.createElement('div')
+            document.body.append(host)
+            const cropper = new Cropper({ source, container: host, viewportSize: 100, locale })
+            window.namedCroppers.push(cropper)
+            await new Promise((resolve, reject) => {
+                cropper.once('ready', resolve)
+                cropper.once('error', ({ error }) => reject(error))
+            })
+        }
+        const after = document.createElement('button')
+        after.id = 'crop-after'
+        after.textContent = 'After crop areas'
+        document.body.append(after)
+        window.openNamedDialog = () => {
+            window.namedDialog = new CropperDialog(source, {
+                toolbar: false, viewportSize: 100, locale: { viewportLabel: 'Dialog image crop area' },
+            }).open()
+        }
+    })
+    const defaultGroups = page.getByRole('group', { name: 'Image crop area', exact: true })
+    const localized = page.getByRole('group', { name: 'Área de recorte', exact: true })
+    try {
+        assert.equal(await defaultGroups.count(), 2, 'The default and blank-label crop areas must have a name')
+        assert.equal(await localized.count(), 1)
+        await page.locator('#crop-before').focus()
+        await page.keyboard.press('Tab')
+        assert.equal(await defaultGroups.first().evaluate(el => document.activeElement === el), true)
+        await page.keyboard.press('ArrowRight')
+        assert.equal(await page.evaluate(() => window.namedCroppers[0].getTransform().x), 10)
+        await page.keyboard.press('Tab')
+        assert.equal(await localized.evaluate(el => document.activeElement === el), true)
+        await page.keyboard.press('ArrowDown')
+        assert.equal(await page.evaluate(() => window.namedCroppers[1].getTransform().y), 10)
+        await page.keyboard.press('Tab')
+        assert.equal(await defaultGroups.last().evaluate(el => document.activeElement === el), true)
+        await page.keyboard.press('Tab')
+        assert.equal(await page.locator('#crop-after').evaluate(el => document.activeElement === el), true)
+        await page.evaluate(() => window.openNamedDialog())
+        await page.locator('.oe-cropper-btn--confirm:enabled').waitFor()
+        const modalArea = page.getByRole('dialog').getByRole('group', { name: 'Dialog image crop area', exact: true })
+        assert.equal(await modalArea.count(), 1)
+        await page.keyboard.press('Tab')
+        assert.equal(await modalArea.evaluate(el => document.activeElement === el), true)
+        await page.keyboard.press('Escape')
+        assert.equal(await page.evaluate(() => window.namedDialog.result), null)
+        assert.equal(await page.locator('#crop-after').evaluate(el => document.activeElement === el), true)
+    } finally {
+        await page.evaluate(() => { window.namedDialog?.destroy(); window.namedCroppers.forEach(cropper => cropper.destroy()) })
+    }
+})

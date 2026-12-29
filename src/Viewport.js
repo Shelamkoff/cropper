@@ -22,9 +22,11 @@ export class Viewport {
      *   image: HTMLImageElement,
      *   shape: import('./types.d.ts').IShapeStrategy,
      *   size: { width: number, height: number },
+     *   ownerDocument?: Document,
+     *   label?: string,
      * }} params
      */
-    constructor({ image, shape, size, ownerDocument = image.ownerDocument }) {
+    constructor({ image, shape, size, ownerDocument = image.ownerDocument, label }) {
         const document = ownerDocument
         this.#shape = shape
         this.#size = size
@@ -37,6 +39,8 @@ export class Viewport {
         this.#el.style.width = size.width + 'px'
         this.#el.style.height = size.height + 'px'
         this.#el.setAttribute('tabindex', '0')
+        this.#el.setAttribute('role', 'group')
+        this.#el.setAttribute('aria-label', typeof label === 'string' && label.trim() ? label : 'Image crop area')
 
         // Preview and export share the owned image, independent of the caller's element.
         this.#imgEl = image

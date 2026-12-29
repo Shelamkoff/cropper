@@ -4,7 +4,7 @@ const nestedFields = {
     output: ['width', 'height', 'format', 'quality', 'fillColor'],
     limits: ['minScale', 'maxScale', 'allowRotation'],
     initialTransform: ['x', 'y', 'scale', 'rotation'],
-    locale: ['confirm', 'cancel', 'title', 'zoomIn', 'zoomOut', 'rotateLeft', 'rotateRight', 'reset'],
+    locale: ['confirm', 'cancel', 'title', 'zoomIn', 'zoomOut', 'rotateLeft', 'rotateRight', 'reset', 'viewportLabel'],
 }
 
 const sharedFields = [
