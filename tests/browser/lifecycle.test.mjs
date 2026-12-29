@@ -2623,3 +2623,118 @@ testInBrowser('native resize measurement remains authoritative for CSSOM fractio
             'Only an actual native layout refinement may publish a later change')
     }
 })
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`native gestures use content coordinates inside bordered crop viewports (${modulePath})`, async page => {
+        for (const scenario of [
+            { border: [0, 0, 0, 0], sizing: 'content-box', scale: [1, 1] },
+            { border: [0, 0, 0, 0], sizing: 'content-box', scale: [1.5, .5] },
+            { border: [12, 12, 12, 12], sizing: 'content-box', scale: [1, 1] },
+            { border: [6, 8, 10, 12], sizing: 'content-box', scale: [1.5, .5] },
+            { border: [6, 8, 10, 12], sizing: 'border-box', scale: [1.5, .5] },
+        ]) {
+            const { scale } = scenario
+            const label = JSON.stringify(scenario)
+            const origin = await page.evaluate(async ({ modulePath, scenario }) => {
+                const { Cropper } = await import(modulePath)
+                const { border, sizing, scale } = scenario
+                const host = document.createElement('div')
+                host.className = 'gesture-border-host'
+                Object.assign(host.style, { position: 'fixed', left: '50px', top: '50px',
+                    transform: `scale(${scale.join(',')})`, transformOrigin: '0 0' })
+                const css = document.createElement('style')
+                css.textContent = `.gesture-border-host > .oe-cropper-viewport {
+                    box-sizing: ${sizing}; border-style: solid; border-color: transparent;
+                    border-width: ${border.map(value => value + 'px').join(' ')}; }`
+                document.head.append(css)
+                document.body.append(host)
+                const source = document.createElement('canvas')
+                source.width = source.height = 200
+                const paint = source.getContext('2d')
+                paint.fillStyle = '#f00'; paint.fillRect(0, 0, 200, 200)
+                const viewportSize = sizing === 'border-box'
+                    ? { width: 200 + border[1] + border[3], height: 200 + border[0] + border[2] }
+                    : 200
+                const cropper = new Cropper({ source: source.toDataURL(), container: host, viewportSize, shape: { type: 'free' } })
+                await new Promise((resolve, reject) => {
+                    cropper.once('ready', resolve)
+                    cropper.once('error', ({ error }) => reject(error))
+                })
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+                cropper.setTransform({ x: 0, y: 0 })
+                const rect = () => {
+                    const { x, y, width, height } = cropper.element.querySelector('img').getBoundingClientRect()
+                    return { x, y, width, height }
+                }
+                const events = []
+                for (const type of ['wheel', 'pointermove', 'touchmove']) {
+                    cropper.element.addEventListener(type, event => {
+                        events.push({ type, trusted: event.isTrusted, prevented: event.defaultPrevented })
+                    })
+                }
+                window.borderGesture = { cropper, host, css, rect, events }
+                return rect()
+            }, { modulePath, scenario })
+            const closeTo = (actual, expected, message, tolerance = 1e-8) =>
+                assert.ok(Math.abs(actual - expected) < tolerance, `${label}: ${message}, ${actual} vs ${expected}`)
+            const read = () => page.evaluate(() => ({ transform: borderGesture.cropper.getTransform(),
+                image: borderGesture.rect(), events: borderGesture.events }))
+            const point = (x, y) => ({ x: origin.x + x * scale[0], y: origin.y + y * scale[1] })
+            const assertAnchor = (image, x, y) => {
+                const target = point(x, y)
+                closeTo(image.x + image.width * x / 200, target.x, 'rendered horizontal anchor', .06)
+                closeTo(image.y + image.height * y / 200, target.y, 'rendered vertical anchor', .06)
+            }
+            const cdp = await page.context().newCDPSession(page)
+            try {
+                closeTo(origin.width, 200 * scale[0], 'initial visual width')
+                closeTo(origin.height, 200 * scale[1], 'initial visual height')
+                const pivot = point(50, 80)
+                await page.mouse.move(pivot.x, pivot.y)
+                for (let step = 1; step <= 3; step++) {
+                    await page.mouse.wheel(0, -80)
+                    await page.waitForFunction(count => borderGesture.events.filter(event => event.type === 'wheel').length === count, step)
+                    const { transform, image, events } = await read()
+                    closeTo(transform.scale, 1.08 ** step, 'wheel scale')
+                    closeTo(transform.x, 50 * (1 - transform.scale), 'wheel x')
+                    closeTo(transform.y, 80 * (1 - transform.scale), 'wheel y')
+                    assertAnchor(image, 50, 80)
+                    assert.deepEqual(events.filter(event => event.type === 'wheel').at(-1),
+                        { type: 'wheel', trusted: true, prevented: true })
+                }
+                await page.evaluate(() => borderGesture.cropper.setTransform({ x: 0, y: 0, scale: 1 }))
+                const end = point(122, 116)
+                await page.mouse.down()
+                await page.mouse.move(end.x, end.y)
+                await page.mouse.up()
+                const drag = await read()
+                closeTo(drag.transform.x, 72, 'drag x')
+                closeTo(drag.transform.y, 36, 'drag y')
+                closeTo(drag.image.x - origin.x, 72 * scale[0], 'rendered drag x', .06)
+                closeTo(drag.image.y - origin.y, 36 * scale[1], 'rendered drag y', .06)
+                assert.ok(drag.events.some(event => event.type === 'pointermove' && event.trusted))
+                await page.evaluate(() => borderGesture.cropper.setTransform({ x: 0, y: 0, scale: 1 }))
+                const sendTouch = (type, points) => cdp.send('Input.dispatchTouchEvent', {
+                    type, touchPoints: points.map(([x, y], id) => ({ ...point(x, y), id })),
+                })
+                // Turn the two fingers through 90 degrees, while increasing
+                // their distance in content coordinates from 40 to 60px.
+                await sendTouch('touchStart', [[60, 80], [100, 80]])
+                await sendTouch('touchMove', [[80, 50], [80, 110]])
+                await sendTouch('touchEnd', [])
+                const pinch = await read()
+                closeTo(pinch.transform.scale, 1.5, 'pinch scale')
+                closeTo(pinch.transform.x, -40, 'pinch x')
+                closeTo(pinch.transform.y, -40, 'pinch y')
+                assertAnchor(pinch.image, 80, 80)
+                assert.ok(pinch.events.some(event => event.type === 'touchmove' && event.trusted && event.prevented))
+            } finally {
+                await cdp.detach()
+                await page.evaluate(() => {
+                    const { cropper, host, css } = borderGesture
+                    cropper.destroy(); host.remove(); css.remove()
+                })
+            }
+        }
+    }, { hasTouch: true })
+}

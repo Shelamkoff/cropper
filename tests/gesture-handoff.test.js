@@ -132,11 +132,15 @@ test('canceled gestures and failed pointer capture leave the viewport ready for 
     assert.deepEqual(changes, [{ x: 10, y: 0, scale: 1, rotation: 0 }])
 })
 
-for (const gesture of ['drag', 'wheel', 'pinch']) {
-    test(gesture + ' uses local crop coordinates inside a non-uniformly scaled container', t => {
+for (const gesture of ['drag', 'wheel', 'pinch']) for (const bordered of [false, true]) {
+    test(gesture + ' uses local crop coordinates inside a non-uniformly scaled' + (bordered ? ' bordered' : '') + ' container', t => {
         const { window } = new JSDOM('<main></main>')
         const viewport = window.document.querySelector('main')
-        viewport.getBoundingClientRect = () => new window.DOMRect(30, 50, 400, 50)
+        if (bordered) {
+            viewport.style.border = 'solid transparent'
+            viewport.style.borderWidth = '6px 8px 10px 12px'
+        }
+        viewport.getBoundingClientRect = () => new window.DOMRect(30, 50, bordered ? 440 : 400, bordered ? 58 : 50)
         viewport.setPointerCapture = () => {}
         const handler = gesture === 'drag' ? new DragHandler()
             : gesture === 'wheel' ? new WheelZoomHandler({ zoomFactor: 0.5 }) : new PinchZoomHandler()
@@ -147,7 +151,7 @@ for (const gesture of ['drag', 'wheel', 'pinch']) {
             limits: { minScale: 0.25, maxScale: 4 },
         })
         t.after(() => { handler.detach(); window.close() })
-        const point = (x, y) => ({ clientX: 30 + x * 2, clientY: 50 + y / 2 })
+        const point = (x, y) => ({ clientX: 30 + (x + (bordered ? 12 : 0)) * 2, clientY: 50 + (y + (bordered ? 6 : 0)) / 2 })
         const send = (type, options) => viewport.dispatchEvent(Object.assign(
             new window.Event(type, { cancelable: true }), options))
         if (gesture === 'drag') {
