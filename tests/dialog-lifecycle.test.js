@@ -64,6 +64,72 @@ function decodedImagePage(t) {
     return doc
 }
 
+test('a supplied malformed shape strategy is rejected, not replaced with the default shape', async t => {
+    const doc = decodedImagePage(t)
+    const source = 'portrait.png'
+    const options = { ownerDocument: doc, interactions: [], shape: { type: 'rectangle', aspectRatio: 2 } }
+    for (const shapeStrategy of [null, false, 0, '', NaN, {}, [], 1]) {
+        let cropper
+        try {
+            assert.throws(() => {
+                cropper = new Cropper({ ...options, source, shapeStrategy })
+            }, { name: 'TypeError', message: /shapeStrategy.*IShapeStrategy/ })
+        } finally { cropper?.destroy() }
+        const dialog = new CropperDialog(source, { ...options, shapeStrategy })
+        try {
+            assert.throws(() => dialog.open(), { name: 'TypeError', message: /shapeStrategy.*IShapeStrategy/ })
+            assert.equal(dialog.state, 'destroyed')
+            assert.equal(await dialog.result, null)
+            assert.equal(dialog.element.isConnected, false)
+        } finally { dialog.destroy() }
+    }
+})
+
+test('shape strategy omission and valid accessor-backed strategies preserve their selected mask', async t => {
+    const doc = decodedImagePage(t)
+    const options = { ownerDocument: doc, source: 'portrait.png', interactions: [], shape: { type: 'rectangle', aspectRatio: 2 } }
+    let renders = 0, releases = 0
+    class CustomShape {
+        get renderMask() { return (_size, owner) => {
+            assert.equal(owner, doc)
+            renders++
+            const mask = owner.createElement('div')
+            mask.className = 'custom-test-mask'
+            return mask
+        } }
+        get getClipRegion() { return () => ({ type: 'rect', cx: 30, cy: 30, rx: 10, ry: 10 }) }
+        get update() { return () => {} }
+        get destroy() { return () => { releases++ } }
+    }
+    const callable = Object.assign(() => {}, {
+        renderMask: (_size, owner) => {
+            renders++
+            const mask = owner.createElement('div')
+            mask.className = 'custom-test-mask'
+            return mask
+        },
+        getClipRegion: () => ({ type: 'rect', cx: 30, cy: 30, rx: 10, ry: 10 }),
+        update() {},
+        destroy() { releases++ },
+    })
+    for (const [extra, expected] of [[{}, '.oe-cropper-mask--rect'],
+        [{ shapeStrategy: undefined }, '.oe-cropper-mask--rect'],
+        [{ shapeStrategy: new CustomShape() }, '.custom-test-mask'],
+        [{ shapeStrategy: callable }, '.custom-test-mask']]) {
+        const cropper = new Cropper({ ...options, ...extra })
+        try {
+            await new Promise((resolve, reject) => {
+                cropper.once('ready', resolve)
+                cropper.once('error', ({ error }) => reject(error))
+            })
+            assert.ok(cropper.element.querySelector(expected))
+            if (extra.shapeStrategy) assert.equal(cropper.element.querySelector('.oe-cropper-mask--rect'), null)
+        } finally { cropper.destroy() }
+    }
+    assert.equal(renders, 2)
+    assert.equal(releases, 2)
+})
+
 test('mount, change, reset and dispose keep the author transform isolated', async t => {
     const doc = decodedImagePage(t)
     const host = doc.querySelector('main')

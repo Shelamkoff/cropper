@@ -96,8 +96,9 @@ export class Cropper {
         if (options.theme !== undefined && options.theme !== 'light' && options.theme !== 'dark') {
             throw new TypeError('Cropper theme must be "light" or "dark"')
         }
-        if (options.shapeStrategy && ['renderMask', 'getClipRegion', 'update', 'destroy']
-            .some(method => typeof options.shapeStrategy[method] !== 'function')) {
+        if (options.shapeStrategy !== undefined && (!options.shapeStrategy
+            || ['renderMask', 'getClipRegion', 'update', 'destroy']
+                .some(method => typeof options.shapeStrategy[method] !== 'function'))) {
             throw new TypeError('Cropper shapeStrategy does not implement IShapeStrategy')
         }
         this.#options = {

@@ -526,6 +526,84 @@ testInBrowser('a rejected export emits its error once and no crop event', async 
     assert.deepEqual(result, { rejected: true, errors: 1, same: true, crops: 0 })
 })
 
+testInBrowser('malformed supplied shape strategies fail instead of silently selecting the built-in mask', async page => {
+    const result = await page.evaluate(async () => {
+        const { Cropper, CropperDialog } = await import('/src/index.js')
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 24
+        const context = canvas.getContext('2d')
+        context.fillStyle = '#ff0000'
+        context.fillRect(0, 0, 12, 24)
+        context.fillStyle = '#00ff00'
+        context.fillRect(12, 0, 12, 24)
+        const source = canvas.toDataURL()
+        const options = { shape: { type: 'rectangle', aspectRatio: 2 }, viewportSize: 24,
+            output: { width: 8, format: 'image/png' }, interactions: [] }
+        const failures = []
+        const opener = document.createElement('button')
+        document.body.append(opener)
+        opener.focus()
+        for (const shapeStrategy of [null, false, 0, '', NaN, {}]) {
+            let cropper, inline, modal
+            try {
+                cropper = new Cropper({ ...options, source, shapeStrategy })
+                inline = 'accepted'
+            } catch (error) { inline = error.name }
+            finally { cropper?.destroy() }
+
+            const dialog = new CropperDialog(source, { ...options, shapeStrategy })
+            try {
+                dialog.open()
+                modal = 'accepted'
+            } catch (error) { modal = error.name }
+            const closed = { state: dialog.state, connected: dialog.element.isConnected,
+                focused: document.activeElement === opener }
+            dialog.destroy()
+            failures.push({ inline, modal, closed, result: await dialog.result })
+        }
+        let renders = 0, updates = 0, clips = 0, destroys = 0
+        class CustomShape {
+            get renderMask() { return (_size, owner) => {
+                renders++
+                const mask = owner.createElement('div')
+                mask.className = 'custom-crop-mask'
+                return mask
+            } }
+            get getClipRegion() { return () => { clips++; return { type: 'rect', cx: 18, cy: 12, rx: 4, ry: 4 } } }
+            get update() { return () => { updates++ } }
+            get destroy() { return () => { destroys++ } }
+        }
+        const controls = []
+        for (const extra of [{}, { shapeStrategy: undefined }, { shapeStrategy: new CustomShape() }]) {
+            const cropper = new Cropper({ ...options, source, ...extra })
+            try {
+                await new Promise((resolve, reject) => {
+                    cropper.once('ready', resolve)
+                    cropper.once('error', ({ error }) => reject(error))
+                })
+                const bitmap = await createImageBitmap(await cropper.crop())
+                const output = document.createElement('canvas')
+                output.width = bitmap.width; output.height = bitmap.height
+                const ctx = output.getContext('2d')
+                ctx.drawImage(bitmap, 0, 0); bitmap.close()
+                controls.push({ rectangle: !!cropper.element.querySelector('.oe-cropper-mask--rect'),
+                    custom: !!cropper.element.querySelector('.custom-crop-mask'),
+                    left: [...ctx.getImageData(1, 4, 1, 1).data] })
+            } finally { cropper.destroy() }
+        }
+        opener.remove()
+        return { failures, controls, renders, clips, destroys }
+    })
+    assert.deepEqual(result.failures, Array(6).fill({ inline: 'TypeError', modal: 'TypeError',
+        closed: { state: 'destroyed', connected: false, focused: true }, result: null }))
+    assert.deepEqual(result.controls, [
+        { rectangle: true, custom: false, left: [255, 0, 0, 255] },
+        { rectangle: true, custom: false, left: [255, 0, 0, 255] },
+        { rectangle: false, custom: true, left: [0, 255, 0, 255] },
+    ])
+    assert.deepEqual({ renders: result.renders, clips: result.clips, destroys: result.destroys }, { renders: 1, clips: 1, destroys: 1 })
+})
+
 testInBrowser('concurrent crop events describe the frame encoded in each blob', async page => {
     const events = await page.evaluate(async () => {
         const { Cropper } = await import('/src/index.js')
