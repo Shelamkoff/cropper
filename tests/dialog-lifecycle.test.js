@@ -528,3 +528,47 @@ test('stacked dialogs focus and restore their controls without Array.prototype.a
         Array.prototype.at = at
     }
 })
+
+test('closing a child modal restores its invoking control in the surviving dialog', async t => {
+    const doc = decodedImagePage(t)
+    const source = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%224%22 height=%224%22/%3E'
+    const trigger = doc.querySelector('button')
+    trigger.focus()
+    const first = new CropperDialog(source, { ownerDocument: doc }).open()
+    t.after(() => first.destroy())
+    await new Promise(resolve => setImmediate(resolve))
+    const control = first.element.querySelector('.oe-cropper-btn--cancel')
+    const root = first.element.querySelector('.oe-cropper-dialog')
+
+    control.focus()
+    assert.equal(doc.activeElement, control)
+    const second = new CropperDialog(source, { ownerDocument: doc }).open()
+    t.after(() => second.destroy())
+    await Promise.resolve()
+    second.cancel()
+    assert.equal(await second.result, null)
+    assert.equal(doc.activeElement, control)
+
+    const third = new CropperDialog(source, { ownerDocument: doc }).open()
+    t.after(() => third.destroy())
+    await Promise.resolve()
+    control.disabled = true
+    third.cancel()
+    await third.result
+    assert.equal(doc.activeElement, root, 'disabled invoking control falls back to the surviving dialog')
+
+    const other = first.element.querySelector('.oe-cropper-toolbar__btn--reset')
+    other.focus()
+    assert.equal(doc.activeElement, other)
+    const fourth = new CropperDialog(source, { ownerDocument: doc }).open()
+    t.after(() => fourth.destroy())
+    await Promise.resolve()
+    other.remove()
+    fourth.cancel()
+    await fourth.result
+    assert.equal(doc.activeElement, root, 'removed invoking control falls back to the surviving dialog')
+
+    first.cancel()
+    await first.result
+    assert.equal(doc.activeElement, trigger)
+})

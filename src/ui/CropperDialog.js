@@ -23,6 +23,14 @@ function activeElementFor(element) {
     return root.activeElement ?? element.ownerDocument.activeElement
 }
 
+/** Include controls hosted inside an open shadow tree of the owning dialog. */
+function containsFocus(container, element) {
+    for (let node = element; node; node = node.getRootNode().host) {
+        if (container.contains(node)) return true
+    }
+    return false
+}
+
 /** @param {KeyboardEvent} event */
 function handleDocumentKeydown(event, openDialogs) {
     const dialog = openDialogs[openDialogs.length - 1]
@@ -425,7 +433,7 @@ export class CropperDialog {
         // A surviving dialog can have been opened from a control inside this
         // one. Transfer its restoration target before removing that control.
         for (const dialog of openDialogs) {
-            if (this.#overlay.contains(dialog.#previousFocus)) {
+            if (containsFocus(this.#overlay, dialog.#previousFocus)) {
                 dialog.#previousFocus = previousFocus
             }
         }
@@ -447,16 +455,21 @@ export class CropperDialog {
         this.#overlay.remove()
 
         const nextDialog = openDialogs[openDialogs.length - 1]
-        const nextDialogFocus = nextDialog?.element.querySelector('.oe-cropper-dialog')
-        const focusTarget = isHTMLElement(nextDialogFocus)
-            ? nextDialogFocus
-            : previousFocus?.isConnected
-                ? previousFocus
-                : null
-        if (wasTop && focusTarget) {
+        const nextDialogFocus = nextDialog?.#dialog
+        if (wasTop) {
             queueMicrotask(() => {
-                if (focusTarget.isConnected && topDialog(document) === nextDialog) {
-                    focusTarget.focus({ preventScroll: true })
+                if (topDialog(document) !== nextDialog) return
+                // Resume the exact control that invoked this dialog whenever
+                // it is still within the surviving modal (or the final host).
+                if (previousFocus?.isConnected
+                    && (!nextDialogFocus || containsFocus(nextDialogFocus, previousFocus))) {
+                    previousFocus.focus({ preventScroll: true })
+                    if (activeElementFor(previousFocus) === previousFocus) return
+                }
+                // Failed focus on a disabled or removed control must not
+                // leave the keyboard outside the still-open modal.
+                if (nextDialogFocus?.isConnected && topDialog(document) === nextDialog) {
+                    nextDialogFocus.focus({ preventScroll: true })
                 }
             })
         }

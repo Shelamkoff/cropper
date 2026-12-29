@@ -1193,3 +1193,41 @@ testInBrowser('a failed interaction keeps its initialization error when cleanup 
         message: 'Interaction attachment failed', ready: false, remaining: 0, handled: 0,
     })
 })
+
+testInBrowser('closing the upper modal restores the exact focused control and the Tab sequence', async page => {
+    await page.evaluate(async () => {
+        const { CropperDialog } = await import('/src/index.js')
+        const source = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%224%22 height=%224%22/%3E'
+        const trigger = document.createElement('button')
+        trigger.textContent = 'Open cropper'
+        document.body.append(trigger)
+        trigger.focus()
+        const first = new CropperDialog(source, { title: 'Parent cropper' }).open()
+        window.focusStack = { first, source, CropperDialog, trigger }
+    })
+    const parent = page.getByRole('dialog', { name: 'Parent cropper' })
+    const cancel = parent.getByRole('button', { name: 'Cancel' })
+    const apply = parent.getByRole('button', { name: 'Apply' })
+    await page.waitForFunction(() => !document.querySelector('.oe-cropper-btn--confirm').disabled)
+    for (let index = 0; index < 12; index++) {
+        if (await cancel.evaluate(element => element === document.activeElement)) break
+        await page.keyboard.press('Tab')
+    }
+    assert.ok(await cancel.evaluate(element => element === document.activeElement))
+
+    await page.evaluate(() => {
+        const { source, CropperDialog } = window.focusStack
+        window.focusStack.second = new CropperDialog(source, { title: 'Child cropper' }).open()
+    })
+    await page.getByRole('dialog', { name: 'Child cropper' }).waitFor()
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.focusStack.second.result)
+    assert.equal(await cancel.evaluate(element => element === document.activeElement), true)
+    await page.keyboard.press('Tab')
+    assert.equal(await apply.evaluate(element => element === document.activeElement), true)
+    await page.keyboard.press('Shift+Tab')
+    assert.equal(await cancel.evaluate(element => element === document.activeElement), true)
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.focusStack.first.result)
+    assert.equal(await page.getByRole('button', { name: 'Open cropper' }).evaluate(element => element === document.activeElement), true)
+})
