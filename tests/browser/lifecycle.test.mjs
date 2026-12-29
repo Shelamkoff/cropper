@@ -2331,3 +2331,96 @@ for (const mode of ['inline', 'dialog']) for (const shadow of [false, true]) {
         }
     })
 }
+
+for (const mode of ['inline', 'dialog']) for (const shadow of [false, true]) {
+    testInBrowser(`custom mask native scrollers retain trusted vertical wheel input (${mode}, shadow=${shadow})`, async page => {
+        await page.evaluate(async ({ mode, shadow }) => {
+            const { Cropper, CropperDialog } = await import('/src/index.js')
+            const image = document.createElement('canvas')
+            image.width = image.height = 240
+            const ctx = image.getContext('2d')
+            ctx.fillStyle = '#135f92'; ctx.fillRect(0, 0, 240, 240)
+            const container = document.body.appendChild(document.createElement('div'))
+            let control, mask
+            const wheelEvents = []
+            const shapeStrategy = {
+                renderMask(_size, doc) {
+                    mask = doc.createElement('div')
+                    mask.style.cssText = 'position:absolute;inset:0;pointer-events:none'
+                    const wrapper = mask.appendChild(doc.createElement('div'))
+                    wrapper.style.cssText = 'position:absolute;top:8px;left:8px;pointer-events:auto'
+                    const root = shadow ? wrapper.attachShadow({ mode: 'open' }) : wrapper
+                    control = doc.createElement('textarea')
+                    control.style.cssText = 'width:100px;height:60px;overflow:auto;resize:none'
+                    control.setAttribute('aria-label', 'Custom notes')
+                    control.value = Array.from({ length: 25 }, (_, i) => 'line ' + i).join('\n')
+                    root.append(control)
+                    return mask
+                },
+                getClipRegion({ width, height }) {
+                    return { type: 'rect', cx: width / 2, cy: height / 2, rx: width / 2, ry: height / 2 }
+                },
+                update() {}, destroy() { mask?.remove() },
+            }
+            const options = { shapeStrategy, viewportSize: 240 }
+            let instance
+            if (mode === 'inline') {
+                instance = new Cropper({ source: image.toDataURL(), container, ...options })
+                await new Promise((resolve, reject) => {
+                    if (instance.ready) resolve()
+                    else { instance.once('ready', resolve); instance.once('error', ({ error }) => reject(error)) }
+                })
+            } else {
+                instance = new CropperDialog(image.toDataURL(), { ...options, toolbar: false }).open(container)
+            }
+            window.wheelFixture = { instance, container, control: () => control, wheelEvents }
+        }, { mode, shadow })
+        try {
+            await page.waitForFunction(() => window.wheelFixture.control()?.isConnected)
+            if (mode === 'dialog') await page.waitForFunction(() => document.querySelector('.oe-cropper-btn--confirm')?.disabled === false)
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+            const control = page.getByRole('textbox', { name: 'Custom notes' })
+            const viewport = page.locator('.oe-cropper-viewport')
+            await viewport.evaluate(el => el.addEventListener('wheel', event => window.wheelFixture.wheelEvents.push({
+                trusted: event.isTrusted, prevented: event.defaultPrevented, target: event.composedPath()[0].tagName,
+            })))
+            const read = () => page.evaluate(() => {
+                const { control, wheelEvents } = window.wheelFixture
+                const element = control()
+                const img = document.querySelector('.oe-cropper-viewport img')
+                const matrix = new DOMMatrix(getComputedStyle(img).transform)
+                return { focused: element.getRootNode().activeElement === element,
+                    scrollTop: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight,
+                    wheelEvents: [...wheelEvents], geometry: [matrix.e, matrix.f, parseFloat(img.style.width)] }
+            })
+            await control.click()
+            await control.hover()
+            const before = await read()
+            assert.equal(before.focused, true)
+            assert.ok(before.scrollHeight > before.clientHeight)
+            assert.equal(before.scrollTop, 0)
+            await page.mouse.wheel(0, 90)
+            await page.waitForFunction(() => window.wheelFixture.wheelEvents.length === 1)
+            assert.deepEqual((await read()).wheelEvents, [{ trusted: true, prevented: false, target: 'TEXTAREA' }])
+            await page.waitForFunction(() => window.wheelFixture.control().scrollTop === 90)
+            const scrolled = await read()
+            assert.ok(scrolled.scrollTop > 0)
+            assert.deepEqual(scrolled.geometry, before.geometry)
+            // The same wheel handler must still zoom toward the cursor on the
+            // crop area outside the custom control.
+            const bounds = await viewport.boundingBox()
+            await page.mouse.move(bounds.x + bounds.width - 15, bounds.y + bounds.height - 15)
+            await page.mouse.wheel(0, -80)
+            await page.waitForFunction(() => window.wheelFixture.wheelEvents.length === 2)
+            const zoomed = await read()
+            assert.deepEqual(zoomed.wheelEvents[1], { trusted: true, prevented: true, target: 'DIV' })
+            assert.ok(Math.abs(zoomed.geometry[2] - before.geometry[2] * 1.08) < .02)
+            assert.equal(zoomed.scrollTop, scrolled.scrollTop)
+        } finally {
+            await page.evaluate(() => {
+                window.wheelFixture.instance.destroy()
+                window.wheelFixture.container.remove()
+            })
+        }
+    })
+}

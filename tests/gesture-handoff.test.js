@@ -516,3 +516,53 @@ test('drag leaves custom native and ARIA controls in the viewport in charge of t
     assert.deepEqual(changes, [{ x: 30, y: 0, scale: 1, rotation: 0 }])
     assert.equal(captures.size, 0)
 })
+
+test('wheel leaves native scroll and adjustment controls in charge of their own input', t => {
+    const { window } = new JSDOM('<main><div id="mask"></div></main>')
+    const viewport = window.document.querySelector('main')
+    const mask = viewport.querySelector('#mask')
+    const updates = []
+    let transform = { x: 0, y: 0, scale: 1, rotation: 0 }
+    viewport.getBoundingClientRect = () => new window.DOMRect(0, 0, 200, 200)
+    const wheel = new WheelZoomHandler()
+    wheel.attach({
+        viewportElement: viewport, viewportSize: { width: 200, height: 200 },
+        limits: { minScale: 0.2, maxScale: 10, allowRotation: true },
+        getTransform: () => transform, setTransform: value => { transform = value; updates.push(value) },
+    })
+    t.after(() => { wheel.detach(); window.close() })
+    const send = (target, deltaY = 90, deltaX = 0) => {
+        const event = new window.WheelEvent('wheel', {
+            bubbles: true, composed: true, cancelable: true, deltaY, deltaX,
+            clientX: 50, clientY: 50,
+        })
+        target.dispatchEvent(event)
+        return event.defaultPrevented
+    }
+    const controls = [
+        '<textarea>Notes</textarea>', '<select><option>Choice</option></select>',
+        '<input type="number">', '<input type="range">',
+        '<div contenteditable="true"><span>Text</span></div>',
+        '<div role="textbox"><span>Text</span></div>', '<div role="spinbutton"><span>Value</span></div>',
+        '<div role="slider"><span>Thumb</span></div>', '<div role="listbox"><span>Choice</span></div>',
+        '<div role="combobox"><span>Choice</span></div>', '<div role="scrollbar"><span>Thumb</span></div>',
+    ]
+    for (const shadow of [false, true]) {
+        const host = mask.appendChild(window.document.createElement('div'))
+        const parent = shadow ? host.attachShadow({ mode: 'open' }) : host
+        for (const html of controls) {
+            parent.innerHTML = html
+            const target = parent.querySelector('span') ?? parent.firstElementChild
+            assert.equal(send(target), false, html + ' / ' + shadow)
+            assert.deepEqual(updates, [])
+        }
+        host.remove()
+    }
+    const decorative = mask.appendChild(window.document.createElement('span'))
+    assert.equal(send(decorative, 0, 90), false)
+    assert.equal(send(decorative, -90), true)
+    assert.deepEqual(updates, [{ x: -4, y: -4, scale: 1.08, rotation: 0 }])
+    const button = mask.appendChild(window.document.createElement('button'))
+    assert.equal(send(button, 90), true, 'a button does not itself own vertical wheel input')
+    assert.equal(updates.length, 2)
+})

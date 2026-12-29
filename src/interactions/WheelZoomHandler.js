@@ -1,6 +1,13 @@
 import { viewportCoordinates } from './coordinates.js'
 import { clamp } from '../utils.js'
 
+const WHEEL_CONTROL = [
+    'textarea', 'select', 'input[type="number"]', 'input[type="range"]',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[role="textbox"]', '[role="searchbox"]', '[role="spinbutton"]',
+    '[role="slider"]', '[role="combobox"]', '[role="listbox"]', '[role="scrollbar"]',
+].join(', ')
+
 /**
  * Wheel-based zoom interaction — zooms toward the cursor position.
  *
@@ -44,6 +51,13 @@ export class WheelZoomHandler {
         const attachment = this.#attachment
         const ctx = attachment?.ctx
         if (!this.enabled || !ctx || e.defaultPrevented || e.deltaY === 0) return
+        // A custom mask's editable and scroll/adjustment controls own their
+        // native wheel input, including a control inside an open shadow root.
+        for (const node of e.composedPath()) {
+            if (node === ctx.viewportElement) break
+            if (node.matches?.(WHEEL_CONTROL)) return
+        }
+        if (!this.enabled || this.#attachment !== attachment || e.defaultPrevented) return
         e.preventDefault()
 
         const { x, y, scale, rotation } = ctx.getTransform()
