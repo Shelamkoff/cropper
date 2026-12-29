@@ -59,11 +59,7 @@ export class Viewport {
             const entry = entries[0]
             if (!entry) return
             const { width, height } = entry.contentRect
-            if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return
-            if (width === this.#size.width && height === this.#size.height) return
-            this.#size = { width, height }
-            this.#fitScale = calcFitScale(this.#imageNaturalSize, this.#size)
-            this.#onResize?.(this.#size)
+            this.#applySize(width, height)
         })
         try {
             this.#resizeObserver.observe(this.#el)
@@ -73,6 +69,42 @@ export class Viewport {
             try { this.#resizeObserver.disconnect() } catch { /* preserve the setup failure */ }
             throw error
         }
+    }
+
+    /** @param {number} width @param {number} height */
+    #applySize(width, height) {
+        if (this.#destroyed || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return
+        if (width === this.#size.width && height === this.#size.height) return
+        this.#size = { width, height }
+        this.#fitScale = calcFitScale(this.#imageNaturalSize, this.#size)
+        this.#onResize?.(this.#size)
+    }
+
+    #reconcileMountedSize() {
+        const element = this.#el
+        if (this.#destroyed || !element.isConnected) return
+        // Read layout CSS pixels, not the transformed bounding rectangle.
+        // Leave hidden or unresolved boxes (and host scrollbars/gutters)
+        // to the native observer. It also refines serialized CSS fractions.
+        let width, height
+        try {
+            if (!element.getClientRects?.()?.length) return
+            const style = element.ownerDocument.defaultView?.getComputedStyle(element)
+            if (!style || ['auto', 'scroll'].includes(style.overflowX)
+                || ['auto', 'scroll'].includes(style.overflowY)
+                || style.scrollbarGutter?.includes('stable')) return
+            const px = value => value?.endsWith('px') ? Number.parseFloat(value) : NaN
+            width = px(style.width)
+            height = px(style.height)
+            if (style.boxSizing === 'border-box') {
+                width -= px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth)
+                height -= px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth)
+            }
+        } catch {
+            // Some partial DOM implementations do not expose resolved sizes.
+            return
+        }
+        this.#applySize(width, height)
     }
 
     /** The viewport DOM element. */
@@ -125,6 +157,7 @@ export class Viewport {
             throw new TypeError('Viewport cannot move to another document')
         }
         container.appendChild(this.#el)
+        this.#reconcileMountedSize()
     }
 
     destroy() {

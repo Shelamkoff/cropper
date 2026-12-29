@@ -2424,3 +2424,202 @@ for (const mode of ['inline', 'dialog']) for (const shadow of [false, true]) {
         }
     })
 }
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`ready and synchronous mount use the visible initial crop layout (${modulePath})`, async page => {
+        const cases = await page.evaluate(async modulePath => {
+            const { Cropper } = await import(modulePath)
+            const css = document.createElement('style')
+            css.textContent = '.initial-layout-host > .oe-cropper-viewport { max-width: 100%; } .initial-layout-host.border-box > .oe-cropper-viewport { box-sizing: border-box; border: 2px solid transparent; }'
+            document.head.append(css)
+            const source = document.createElement('canvas')
+            source.width = 400; source.height = 200
+            const ctx = source.getContext('2d')
+            for (const [color, x, y] of [['#f00', 0, 0], ['#0f0', 200, 0], ['#00f', 0, 100], ['#ff0', 200, 100]]) {
+                ctx.fillStyle = color; ctx.fillRect(x, y, 200, 100)
+            }
+            const pixels = async blob => {
+                const bitmap = await createImageBitmap(blob)
+                const output = document.createElement('canvas')
+                output.width = bitmap.width; output.height = bitmap.height
+                const ctx = output.getContext('2d')
+                ctx.drawImage(bitmap, 0, 0); bitmap.close()
+                return [[25, 60], [75, 60], [25, 90], [75, 90], [25, 130], [75, 130]].map(
+                    ([x, y]) => [...ctx.getImageData(x, y, 1, 1).data])
+            }
+            const stable = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            const results = []
+            for (const mode of ['initial', 'late', 'remount']) {
+                for (const [width, extra, contentWidth, contentHeight, borderBox = false] of [
+                    [200, '', 200, 200], [100, '', 100, 200], [100.5, '', 100.5, 200],
+                    [100.5, 'transform:scale(.75);transform-origin:0 0;', 100.5, 200],
+                    [100.5, 'zoom:1.5;', 100.5, 200],
+                    [100.5, '', 96.5, 196, true],
+                ]) {
+                    const host = document.createElement('div')
+                    host.className = 'initial-layout-host' + (borderBox ? ' border-box' : '')
+                    host.style.cssText = 'width:' + width + 'px;' + extra
+                    const wide = document.createElement('div')
+                    wide.style.width = '200px'
+                    document.body.append(wide, host)
+                    const options = { source: source.toDataURL(), viewportSize: 200, shape: { type: 'free' },
+                        output: { width: 100, height: 200, format: 'image/png' } }
+                    if (mode === 'initial') options.container = host
+                    if (mode === 'remount') options.container = wide
+                    const cropper = new Cropper(options)
+                    const changes = [], encoded = []
+                    cropper.on('change', ({ transform }) => changes.push(transform))
+                    cropper.on('crop', ({ transform }) => encoded.push(transform))
+                    const read = () => {
+                        const img = cropper.element.querySelector('img')
+                        return { transform: cropper.getTransform(), image: [parseFloat(img.style.width), parseFloat(img.style.height)] }
+                    }
+                    try {
+                        const early = await new Promise((resolve, reject) => {
+                            cropper.once('error', ({ error }) => reject(error))
+                            cropper.once('ready', () => {
+                                if (mode !== 'initial') cropper.mount(host)
+                                // Encode synchronously at the public ready/mount entry point,
+                                // before the browser delivers its first resize notification.
+                                const geometry = read(), changesAtReady = changes.length
+                                const first = cropper.crop()
+                                resolve({ geometry, changesAtReady, first })
+                            })
+                        })
+                        const nativeSize = await new Promise(resolve => {
+                            const observer = new ResizeObserver(([entry]) => {
+                                observer.disconnect(); resolve([entry.contentRect.width, entry.contentRect.height])
+                            })
+                            observer.observe(cropper.element)
+                        })
+                        const immediate = await pixels(await early.first)
+                        await stable()
+                        const settled = read()
+                        const after = await pixels(await cropper.crop())
+                        results.push({ mode, width, extra, contentWidth, contentHeight, nativeSize,
+                            ready: early.geometry, settled, immediate, after, encoded, changesAtReady: early.changesAtReady,
+                            changes: changes.length })
+                    } finally { cropper.destroy(); host.remove(); wide.remove() }
+                }
+            }
+            css.remove()
+            return results
+        }, modulePath)
+        const red = [255, 0, 0, 255], green = [0, 255, 0, 255]
+        const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255], black = [0, 0, 0, 255]
+        assert.equal(cases.length, 18)
+        for (const item of cases) {
+            const label = `${item.mode}/${item.width}/${item.extra}`
+            assert.deepEqual(item.nativeSize, [item.contentWidth, item.contentHeight], label)
+            const expected = item.width === 200 ? [red, green, red, green, blue, yellow] : [black, black, red, green, black, black]
+            assert.deepEqual(item.immediate, expected, label + ': ready/mount crop')
+            assert.deepEqual(item.after, expected, label + ': settled crop')
+            assert.deepEqual(item.ready, item.settled, label + ': initial geometry')
+            assert.deepEqual(item.ready.image, [item.contentWidth, item.contentWidth / 2], label)
+            assert.ok(Math.abs(item.ready.transform.y - (item.contentHeight - item.contentWidth / 2) / 2) < 1e-8, label)
+            assert.deepEqual(item.encoded, [item.ready.transform, item.ready.transform], label + ': crop metadata')
+            assert.equal(item.changes, item.changesAtReady, label + ': no duplicate resize event')
+            if (item.width === 200) assert.equal(item.changesAtReady, 0, label + ': unchanged mount')
+            else if (item.mode !== 'initial') assert.equal(item.changesAtReady, 1, label + ': synchronous mount change')
+        }
+    })
+}
+
+testInBrowser('initial hidden and detached mounts retain configured geometry until native layout is measurable', async page => {
+    const results = await page.evaluate(async () => {
+        const { Cropper } = await import('/src/index.js')
+        const style = document.createElement('style')
+        style.textContent = '.hidden-layout-host > .oe-cropper-viewport { max-width:100%; }'
+        document.head.append(style)
+        const source = document.createElement('canvas')
+        source.width = 400; source.height = 200
+        const ctx = source.getContext('2d')
+        ctx.fillStyle = '#f00'; ctx.fillRect(0, 0, 400, 200)
+        const colorAt = async blob => {
+            const bitmap = await createImageBitmap(blob)
+            const c = document.createElement('canvas'); c.width = bitmap.width; c.height = bitmap.height
+            const ctx = c.getContext('2d'); ctx.drawImage(bitmap, 0, 0); bitmap.close()
+            return [...ctx.getImageData(25, 60, 1, 1).data]
+        }
+        const results = []
+        for (const mode of ['hidden', 'detached']) {
+            const host = document.createElement('div')
+            host.className = 'hidden-layout-host'
+            host.style.width = '100px'
+            if (mode === 'hidden') { host.style.display = 'none'; document.body.append(host) }
+            const cropper = new Cropper({ source: source.toDataURL(), container: host, viewportSize: 200,
+                shape: { type: 'free' }, output: { width: 100, height: 200, format: 'image/png' } })
+            let changes = 0
+            cropper.on('change', () => changes++)
+            try {
+                await new Promise((resolve, reject) => {
+                    cropper.once('ready', resolve); cropper.once('error', ({ error }) => reject(error))
+                })
+                const initial = { size: cropper.element.getBoundingClientRect().width, transform: cropper.getTransform(),
+                    color: await colorAt(await cropper.crop()), changes }
+                const measured = new Promise(resolve => {
+                    const observer = new ResizeObserver(([entry]) => {
+                        if (entry.contentRect.width === 100) { observer.disconnect(); resolve(entry.contentRect.width) }
+                    })
+                    observer.observe(cropper.element)
+                })
+                if (mode === 'hidden') host.style.display = ''
+                else document.body.append(host)
+                const width = await measured
+                const shown = { width, transform: cropper.getTransform(), color: await colorAt(await cropper.crop()), changes }
+                results.push({ mode, initial, shown })
+            } finally { cropper.destroy(); host.remove() }
+        }
+        style.remove()
+        return results
+    })
+    for (const { mode, initial, shown } of results) {
+        assert.deepEqual(initial, { size: 0, transform: { x: 0, y: 50, scale: 1, rotation: 0 },
+            color: [255, 0, 0, 255], changes: 0 }, mode)
+        assert.deepEqual(shown, { width: 100, transform: { x: 0, y: 75, scale: 1, rotation: 0 },
+            color: [0, 0, 0, 255], changes: 1 }, mode)
+    }
+})
+
+testInBrowser('native resize measurement remains authoritative for CSSOM fractional refinement', async page => {
+    const results = await page.evaluate(async () => {
+        const { Cropper } = await import('/src/index.js')
+        const style = document.createElement('style')
+        style.textContent = '.fraction-refine-host > .oe-cropper-viewport { max-width:100%; }'
+        document.head.append(style)
+        const source = document.createElement('canvas')
+        source.width = 400; source.height = 200
+        const results = []
+        for (const zoom of [1, 1.25]) {
+            const host = document.createElement('div')
+            host.className = 'fraction-refine-host'
+            host.style.cssText = 'width:100.3333px;zoom:' + zoom
+            document.body.append(host)
+            const cropper = new Cropper({ source: source.toDataURL(), container: host, viewportSize: 200 })
+            const changes = []
+            cropper.on('change', ({ transform }) => changes.push(transform))
+            try {
+                const early = await new Promise((resolve, reject) => {
+                    cropper.once('error', ({ error }) => reject(error))
+                    cropper.once('ready', () => resolve({
+                        width: parseFloat(getComputedStyle(cropper.element).width), transform: cropper.getTransform(), changes: changes.length,
+                    }))
+                })
+                const nativeWidth = await new Promise(resolve => {
+                    const observer = new ResizeObserver(([entry]) => { observer.disconnect(); resolve(entry.contentRect.width) })
+                    observer.observe(cropper.element)
+                })
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+                results.push({ zoom, early, nativeWidth, settled: cropper.getTransform(), changes: changes.length })
+            } finally { cropper.destroy(); host.remove() }
+        }
+        style.remove()
+        return results
+    })
+    for (const item of results) {
+        assert.ok(Math.abs(item.early.transform.y - (100 - item.early.width / 4)) < 1e-8)
+        assert.ok(Math.abs(item.settled.y - (100 - item.nativeWidth / 4)) < 1e-8)
+        assert.equal(item.changes - item.early.changes, item.early.width === item.nativeWidth ? 0 : 1,
+            'Only an actual native layout refinement may publish a later change')
+    }
+})

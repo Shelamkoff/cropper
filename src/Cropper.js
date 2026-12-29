@@ -218,12 +218,6 @@ export class Cropper {
                 viewport.element.classList.add('oe-theme-light')
             }
 
-            // Mount if container provided
-            if (this.#mountContainer) {
-                viewport.mount(this.#mountContainer)
-                if (this.#destroyed) return
-            }
-
             // Handle viewport resize
             viewport.onResize = (size) => {
                 const previousSize = this.#viewportSize
@@ -249,6 +243,13 @@ export class Cropper {
                 if (!this.#destroyed && this.#state === next && !next.equals(previous)) {
                     this.#events.emit('change', { transform: next.toPlain() })
                 }
+            }
+
+            // Mount after installing the resize handler: the connected viewport
+            // may reconcile its initial content box synchronously.
+            if (this.#mountContainer) {
+                viewport.mount(this.#mountContainer)
+                if (this.#destroyed) return
             }
 
             // Create and attach interaction handlers

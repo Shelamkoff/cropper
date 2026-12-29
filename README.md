@@ -85,6 +85,8 @@ cropper.destroy()
 
 Calling `crop()` before `ready` rejects with `Image not loaded`.
 
+A connected, measurable viewport reconciles its resolved CSS content box before `ready` or a synchronous `mount()` returns. Hidden, detached, or unresolved layouts retain the configured geometry until the native resize observer can measure them; subsequent layout changes and native subpixel refinements remain observer-driven.
+
 ## Configuration
 
 | Option | Type | Default | Purpose |
