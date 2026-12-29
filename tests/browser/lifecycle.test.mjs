@@ -2021,3 +2021,105 @@ for (const theme of ['light', 'dark']) {
         })
     }
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`zoom slider reaches the full configured range and reflects the preview (${entry})`, async page => {
+        const cases = [
+            { min: 1, max: 1.006, aligned: false },
+            { min: .2, max: 1.235, aligned: false },
+            { min: .001, max: .0011, aligned: false },
+            { min: .2, max: 2, aligned: true },
+            { min: .75, max: .75, aligned: true },
+        ]
+        for (const { min, max, aligned } of cases) {
+            await page.evaluate(async ({ entry, min, max }) => {
+                const { CropperDialog } = await import(entry)
+                const source = document.createElement('canvas')
+                source.width = source.height = 256
+                const ctx = source.getContext('2d')
+                ctx.fillStyle = '#27ab51'
+                ctx.fillRect(0, 0, 256, 256)
+                const start = (256 - 256 * min) / 2
+                window.rangeDialog = new CropperDialog(source.toDataURL(), {
+                    viewportSize: 256, shape: { type: 'free' }, limits: { minScale: min, maxScale: max },
+                    initialTransform: { scale: min, x: start, y: start },
+                    customInteractions: [{ attach(ctx) { window.rangeContext = ctx }, detach() { window.rangeContext = null } }],
+                    output: { width: 256, height: 256, format: 'image/png' },
+                }).open()
+            }, { entry, min, max })
+            const slider = page.getByRole('slider')
+            const range = () => slider.evaluate(el => ({
+                value: el.valueAsNumber,
+                scale: window.rangeContext.getTransform().scale,
+                previewWidth: document.querySelector('.oe-cropper-img').getBoundingClientRect().width,
+                step: el.step,
+            }))
+            const expectScale = async (value, label) => {
+                const observed = await range()
+                assert.equal(observed.scale, value, `${label} public transform`)
+                // Native range serializes interior numbers (e.g. .2 + .1 as .3).
+                // Endpoints are still required to match exactly.
+                if (value === min || value === max) assert.equal(observed.value, value, `${label} slider endpoint`)
+                else assert.ok(Math.abs(observed.value - value) <= Number.EPSILON * 4 * Math.max(1, value), `${label} slider: ${observed.value} !== ${value}`)
+                // CSS serialization and layout round independently of the model.
+                assert.ok(Math.abs(observed.previewWidth - 256 * value) < .02, `${label} preview: ${JSON.stringify(observed)}`)
+            }
+            await page.waitForFunction(() => !document.querySelector('.oe-cropper-btn--confirm').disabled)
+            try {
+                await expectScale(min, 'initial scale')
+                await slider.focus()
+                await page.keyboard.press('End')
+                await expectScale(max, 'End reaches the configured maximum')
+                await page.keyboard.press('Home')
+                await expectScale(min, 'Home reaches the configured minimum')
+                if (!aligned) {
+                    await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
+                    await expectScale(Math.min(min + .1, max), 'Button model and range agree')
+                    const intermediate = min + (max - min) * .37
+                    await page.evaluate(scale => window.rangeContext.setTransform({ scale }), intermediate)
+                    await expectScale(intermediate, 'Public transform update is reflected without rounding')
+                    await slider.focus()
+                    await page.keyboard.press('Home')
+                    await expectScale(min, 'Home after programmatic update')
+                }
+                if (max > min) {
+                    await page.keyboard.press('ArrowRight')
+                    const arrow = await range()
+                    assert.ok(arrow.value > min && arrow.value <= max, 'Native arrow must zoom within range')
+                    if (aligned) assert.ok(Math.abs(arrow.value - (min + .01)) < 1e-10, 'Ordinary aligned scale keeps .01 increments')
+                    await expectScale(arrow.value, 'arrow input')
+                    const rect = await slider.boundingBox()
+                    await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2)
+                    const pointer = await range()
+                    assert.ok(pointer.value > min && pointer.value < max, 'Native pointer must reach an interior scale')
+                    await expectScale(pointer.value, 'pointer input')
+                }
+                await slider.focus()
+                await page.keyboard.press('End')
+                await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
+                await expectScale(max, 'Zoom in and slider agree at the limit')
+                await page.getByRole('button', { name: 'Reset', exact: true }).click()
+                await expectScale(min, 'Reset restores the minimum')
+                if (aligned) assert.equal((await range()).step, '0.01')
+                await slider.focus()
+                await page.keyboard.press('End')
+                await page.getByRole('button', { name: 'Apply', exact: true }).click()
+                const result = await page.evaluate(async () => {
+                    const blob = await window.rangeDialog.result
+                    const bitmap = await createImageBitmap(blob)
+                    const canvas = document.createElement('canvas')
+                    canvas.width = bitmap.width; canvas.height = bitmap.height
+                    const ctx = canvas.getContext('2d')
+                    ctx.drawImage(bitmap, 0, 0); bitmap.close()
+                    return { width: canvas.width, height: canvas.height, type: blob.type,
+                        center: [...ctx.getImageData(128, 128, 1, 1).data] }
+                })
+                const { center, ...metadata } = result
+                assert.deepEqual(metadata, { width: 256, height: 256, type: 'image/png' })
+                // The very narrow .001 scale covers less than one output pixel;
+                // avoid treating antialiasing of subpixel image geometry as a color bug.
+                if (max > .01) assert.deepEqual(center, [39, 171, 81, 255])
+            } finally { await page.evaluate(() => window.rangeDialog.destroy()) }
+        }
+    })
+}

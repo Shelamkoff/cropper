@@ -84,6 +84,11 @@ export class Toolbar {
         this.#slider.min = String(limits.minScale)
         this.#slider.max = String(limits.maxScale)
         this.#slider.step = '0.01'
+        // A native range rounds off-grid values, including its maximum. Keep
+        // the ordinary .01 step when both endpoints are reachable; otherwise
+        // allow the full configured interval and native continuous input.
+        this.#slider.value = String(limits.maxScale)
+        if (this.#slider.valueAsNumber !== limits.maxScale) this.#slider.step = 'any'
         this.#slider.value = '1'
         this.#slider.setAttribute('aria-label', `${this.#t('zoomOut')} / ${this.#t('zoomIn')}`)
         this.#slider.addEventListener('input', () => {
