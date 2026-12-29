@@ -686,6 +686,38 @@ test('setTransform cannot publish a retired transform after an accessor destroys
     }
 })
 
+test('dialog toolbar zoom uses the configured crop viewport when layout is unavailable', async t => {
+    const doc = decodedImagePage(t)
+    let context
+    const dialog = new CropperDialog('photo.png', {
+        ownerDocument: doc, viewportSize: { width: 220, height: 180 },
+        limits: { minScale: 0.5, maxScale: 2 },
+        customInteractions: [{ enabled: true, attach(ctx) { context = ctx }, detach() {} }],
+    }).open()
+    t.after(() => dialog.destroy())
+    await new Promise(resolve => setImmediate(resolve))
+    const button = name => dialog.element.querySelector('button[aria-label="' + name + '"]')
+    const initial = context.getTransform()
+    assert.equal(button('Zoom in').disabled, false)
+    const assertZoom = scale => {
+        const { x, y, rotation } = initial
+        const ratio = scale / initial.scale
+        assert.deepEqual(context.getTransform(), {
+            x: 110 - (110 - x) * ratio, y: 90 - (90 - y) * ratio, scale, rotation,
+        })
+    }
+    button('Zoom in').click()
+    assertZoom(1.1)
+    button('Reset').click()
+    button('Zoom out').click()
+    assertZoom(0.9)
+    button('Reset').click()
+    const slider = dialog.element.querySelector('input[type="range"]')
+    slider.value = '2'
+    slider.dispatchEvent(new doc.defaultView.Event('input'))
+    assertZoom(2)
+})
+
 test('stacked dialogs focus and restore their controls without Array.prototype.at', async t => {
     const doc = page(t)
     const trigger = doc.querySelector('button')

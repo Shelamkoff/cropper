@@ -36,11 +36,27 @@ function reportCleanupError(message, error) {
     }
 }
 
+/** @type {(cropper: Cropper) => { x: number, y: number }} */
+let viewportCenter
+
+// Internal dialog helper, not a package export. Use the same measured
+// crop coordinates as the keyboard, mask and renderer without a layout read.
+export function getViewportCenter(cropper) {
+    return viewportCenter(cropper)
+}
+
 /**
  * Cropper facade — the main public class.
  * Orchestrates Viewport, Shape, Interactions, Renderer, and EventBus.
  */
 export class Cropper {
+    static {
+        viewportCenter = cropper => ({
+            x: cropper.#viewportSize.width / 2,
+            y: cropper.#viewportSize.height / 2,
+        })
+    }
+
     /** @type {EventBus<import('./types.d.ts').CropperEventMap>} */ #events
     /** @type {Viewport | null} */ #viewport = null
     /** @type {TransformState} */ #state

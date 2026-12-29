@@ -1,4 +1,4 @@
-import { Cropper } from '../Cropper.js'
+import { Cropper, getViewportCenter } from '../Cropper.js'
 import { readOptions } from '../options.js'
 import { Toolbar } from './Toolbar.js'
 import { clamp, isHTMLElement, resolveOwnerDocument } from '../utils.js'
@@ -452,9 +452,7 @@ export class CropperDialog {
         const transform = this.#cropper.getTransform()
         const step = 0.1
         const rotateStep = 15
-        const element = this.#cropper.element
-        const cx = element ? element.offsetWidth / 2 : 0
-        const cy = element ? element.offsetHeight / 2 : 0
+        const { x: cx, y: cy } = getViewportCenter(this.#cropper)
 
         switch (action) {
             case 'zoomIn': {

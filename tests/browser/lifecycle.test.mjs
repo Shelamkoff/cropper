@@ -3001,3 +3001,85 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
         assert.deepEqual(cases, expected)
     })
 }
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`dialog toolbar and keyboard zoom preserve the measured content center (${modulePath})`, async page => {
+        const cases = []
+        for (const [mode, width, height] of [
+            ['plain', 220, 180], ['border', 220, 180], ['border-box', 196, 156],
+            ['fractional', 211.375, 185.625], ['dynamic', 239.5, 164.25],
+        ]) {
+            await page.evaluate(async ({ modulePath, mode }) => {
+                const { CropperDialog } = await import(modulePath)
+                const canvas = document.createElement('canvas')
+                canvas.width = 400; canvas.height = 200
+                const css = document.head.appendChild(document.createElement('style'))
+                css.textContent = '.oe-cropper-viewport{' + ({
+                    plain: '', border: 'border: 12px solid transparent',
+                    'border-box': 'box-sizing: border-box; border: 12px solid transparent',
+                    fractional: 'width: 211.375px !important; height: 185.625px !important',
+                    dynamic: 'border: 6px solid transparent',
+                })[mode] + '}'
+                let context
+                const dialog = new CropperDialog(canvas.toDataURL(), {
+                    viewportSize: { width: 220, height: 180 },
+                    initialTransform: { rotation: 15 },
+                    limits: { minScale: 0.5, maxScale: 2, allowRotation: true },
+                    customInteractions: [{ enabled: true, attach(ctx) { context = ctx }, detach() {} }],
+                }).open()
+                window.toolbarCenter = { dialog, css, get context() { return context } }
+            }, { modulePath, mode })
+            try {
+                await page.waitForFunction(() => window.toolbarCenter.context
+                    && !document.querySelector('.oe-cropper-btn--confirm').disabled)
+                if (mode === 'dynamic') {
+                    await page.evaluate(() => {
+                        window.toolbarCenter.css.textContent = '.oe-cropper-viewport{border:6px solid transparent; width:239.5px!important; height:164.25px!important}'
+                    })
+                }
+                await page.waitForFunction(({ width, height }) => {
+                    const { viewportSize } = window.toolbarCenter.context
+                    return viewportSize.width === width && viewportSize.height === height
+                }, { width, height })
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+                const read = () => page.evaluate(() => window.toolbarCenter.context.getTransform())
+                const reset = () => page.getByRole('button', { name: 'Reset', exact: true }).click()
+                const initial = await read(), results = {}
+                await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
+                results.in = await read()
+                await reset()
+                await page.getByRole('button', { name: 'Zoom out', exact: true }).click()
+                results.out = await read()
+                await reset()
+                await page.getByRole('slider').focus()
+                await page.keyboard.press('End')
+                results.slider = await read()
+                await reset()
+                await page.getByRole('group', { name: 'Image crop area' }).focus()
+                await page.keyboard.press('=')
+                results.keyboard = await read()
+                await reset()
+                await page.getByRole('button', { name: 'Rotate right', exact: true }).click()
+                results.rotate = await read()
+                await reset()
+                results.reset = await read()
+                cases.push({ mode, width, height, initial, results })
+            } finally { await page.evaluate(() => { window.toolbarCenter.dialog.destroy(); window.toolbarCenter.css.remove() }) }
+        }
+        // Model-space center independent of the integer/bordered DOM box.
+        const failures = []
+        for (const { mode, width, height, initial, results } of cases) {
+            for (const [name, scale] of [['in', 1.1], ['out', .9], ['slider', 2], ['keyboard', 1.1], ['rotate', 1], ['reset', 1]]) {
+                const ratio = scale / initial.scale
+                const expected = { x: width / 2 - (width / 2 - initial.x) * ratio,
+                    y: height / 2 - (height / 2 - initial.y) * ratio,
+                    scale, rotation: initial.rotation + (name === 'rotate' ? 15 : 0) }
+                if (!Object.keys(expected).every(key => Math.abs(results[name][key] - expected[key]) < 1e-8)) {
+                    failures.push({ mode, name, actual: results[name], expected })
+                }
+            }
+        }
+        assert.equal(cases.length, 5)
+        assert.deepEqual(failures, [])
+    })
+}
