@@ -76,12 +76,20 @@ function handleDocumentKeydown(event, openDialogs) {
     const first = /** @type {HTMLElement} */ (focusable[0])
     const last = /** @type {HTMLElement} */ (focusable[focusable.length - 1])
     const active = activeElementFor(root)
+    // In a constrained, scrollable dialog, wrapping focus must also reveal
+    // the destination. Ordinary dialogs retain their no-scroll behavior.
+    const focusBoundary = control => {
+        const style = root.ownerDocument.defaultView?.getComputedStyle(root)
+        const scrollable = (root.scrollHeight > root.clientHeight && ['auto', 'scroll'].includes(style?.overflowY))
+            || (root.scrollWidth > root.clientWidth && ['auto', 'scroll'].includes(style?.overflowX))
+        control.focus({ preventScroll: !scrollable })
+    }
     if (event.shiftKey && (active === first || active === root || !root.contains(active))) {
         event.preventDefault()
-        last.focus({ preventScroll: true })
+        focusBoundary(last)
     } else if (!event.shiftKey && (active === last || !root.contains(active))) {
         event.preventDefault()
-        first.focus({ preventScroll: true })
+        focusBoundary(first)
     }
 }
 

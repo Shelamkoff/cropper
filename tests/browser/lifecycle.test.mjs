@@ -416,6 +416,142 @@ testInBrowser('a rectangular export preserves the complete circular preview', as
     })
 })
 
+for (const scenario of [
+    { width: 800, height: 800, expectedViewport: [360, 360] },
+    { width: 390, height: 844, expectedViewport: [334, 360] },
+    { width: 844, height: 390, constrained: true },
+    { width: 568, height: 320, constrained: true, rtl: true },
+    { width: 640, height: 480, constrained: true },
+    { width: 568, height: 320, constrained: true, toolbar: false, cancel: true },
+    { width: 568, height: 200, constrained: true, scroll: true },
+    { width: 800, height: 800, viewportSize: 24, expectedViewport: [24, 24] },
+]) {
+    testInBrowser(`responsive modal controls and crop remain reachable at ${scenario.width}x${scenario.height}${scenario.rtl ? ' RTL' : ''}${scenario.toolbar === false ? ' without toolbar' : ''}${scenario.viewportSize ? ' with small crop' : ''}`, async page => {
+        await page.setViewportSize({ width: scenario.width, height: scenario.height })
+        await page.evaluate(async scenario => {
+            const { CropperDialog } = await import('/src/index.js')
+            document.documentElement.dir = scenario.rtl ? 'rtl' : 'ltr'
+            const opener = document.createElement('button')
+            opener.textContent = 'Open cropper'
+            document.body.append(opener)
+            opener.focus()
+            if (scenario.scroll) {
+                document.body.style.minHeight = '900px'
+                window.scrollTo(0, 120)
+            }
+            const source = document.createElement('canvas')
+            source.width = 400
+            source.height = 300
+            const paint = source.getContext('2d')
+            paint.fillStyle = '#28ab51'
+            paint.fillRect(0, 0, 400, 300)
+            const probe = { opener, maskSize: null, clipSize: null, dialog: null }
+            probe.dialog = new CropperDialog(source.toDataURL(), {
+                viewportSize: scenario.viewportSize ?? 360,
+                toolbar: scenario.toolbar,
+                limits: { allowRotation: true },
+                output: { width: 32, height: 24, format: 'image/png' },
+                shapeStrategy: {
+                    renderMask(size, ownerDocument) {
+                        this.update(size)
+                        return ownerDocument.createElement('div')
+                    },
+                    update(size) { probe.maskSize = { ...size } },
+                    getClipRegion(size) {
+                        probe.clipSize = { ...size }
+                        return { type: 'rect', cx: size.width / 2, cy: size.height / 2,
+                            rx: size.width / 4, ry: size.height / 4 }
+                    },
+                    destroy() {},
+                },
+            }).open()
+            window.responsiveModalProbe = probe
+        }, scenario)
+        const confirm = page.locator('.oe-cropper-btn--confirm')
+        await page.waitForFunction(() => !document.querySelector('.oe-cropper-btn--confirm').disabled)
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        const layout = () => page.evaluate(() => {
+            const { dialog, maskSize } = window.responsiveModalProbe
+            const root = dialog.element.querySelector('.oe-cropper-dialog')
+            const viewport = root.querySelector('.oe-cropper-viewport')
+            const image = viewport.querySelector('img')
+            const r = root.getBoundingClientRect()
+            const controls = [...root.querySelectorAll('button:not(:disabled), input:not(:disabled)')].map(control => {
+                const rect = control.getBoundingClientRect()
+                const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
+                return { name: control.title || control.textContent || control.getAttribute('aria-label'),
+                    hit: control.contains(document.elementFromPoint(x, y)),
+                    inside: rect.left >= r.left && rect.right <= r.right && rect.top >= r.top && rect.bottom <= r.bottom }
+            })
+            return { root: { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom },
+                viewport: [viewport.getBoundingClientRect().width, viewport.getBoundingClientRect().height], maskSize,
+                image: [parseFloat(getComputedStyle(image).width), parseFloat(getComputedStyle(image).height)],
+                scrollable: root.scrollHeight > root.clientHeight, controls }
+        })
+        const initial = await layout()
+        assert.ok(initial.root.x >= 0 && initial.root.y >= 0 && initial.root.right <= scenario.width && initial.root.bottom <= scenario.height, initial)
+        assert.ok(initial.viewport[0] > 0 && initial.viewport[1] > 0, 'crop viewport must remain usable')
+        if (scenario.expectedViewport) assert.deepEqual(initial.viewport, scenario.expectedViewport)
+        if (scenario.constrained) assert.ok(initial.viewport[1] < 360, 'responsive viewport should fit the constrained height')
+        assert.deepEqual(initial.maskSize, { width: initial.viewport[0], height: initial.viewport[1] })
+        const fit = Math.min(initial.viewport[0] / 400, initial.viewport[1] / 300)
+        assert.ok(Math.abs(initial.image[0] - 400 * fit) < .04 && Math.abs(initial.image[1] - 300 * fit) < .04, initial)
+        if (scenario.scroll) {
+            assert.equal(initial.scrollable, true)
+            const focus = () => page.evaluate(() => {
+                const target = document.activeElement
+                const box = target.getBoundingClientRect()
+                return { confirm: target.classList.contains('oe-cropper-btn--confirm'),
+                    viewport: target.classList.contains('oe-cropper-viewport'),
+                    visible: target.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+                    pageScroll: window.scrollY }
+            })
+            await page.locator('.oe-cropper-viewport').evaluate(viewport => viewport.focus({ preventScroll: true }))
+            const beforeFocus = await focus()
+            assert.equal(beforeFocus.viewport, true)
+            assert.equal(beforeFocus.visible, true)
+            await page.keyboard.press('Shift+Tab')
+            assert.deepEqual(await focus(), { confirm: true, viewport: false, visible: true, pageScroll: beforeFocus.pageScroll })
+            await page.keyboard.press('Tab')
+            assert.deepEqual(await focus(), { confirm: false, viewport: true, visible: true, pageScroll: beforeFocus.pageScroll })
+            // Scroll the dialog itself through its padding, not the zoom surface.
+            await page.mouse.move(initial.root.x + 3, initial.root.y + 3)
+            await page.mouse.wheel(0, 1000)
+            await page.waitForFunction(() => {
+                const dialog = document.querySelector('.oe-cropper-dialog')
+                return dialog.scrollTop >= dialog.scrollHeight - dialog.clientHeight - 1
+            })
+        } else {
+            assert.equal(initial.scrollable, false)
+            assert.ok(initial.controls.every(control => control.hit && control.inside), initial)
+        }
+        const target = scenario.cancel ? page.locator('.oe-cropper-btn--cancel') : confirm
+        const box = await target.boundingBox()
+        assert.ok(box)
+        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+        assert.equal(await target.evaluate((button, point) => button.contains(document.elementFromPoint(point.x, point.y)), point), true)
+        await page.mouse.click(point.x, point.y)
+        const result = await page.evaluate(async () => {
+            const { dialog, opener, clipSize } = window.responsiveModalProbe
+            const blob = await dialog.result
+            if (!blob) return { closed: dialog.state === 'closed', result: null, restored: document.activeElement === opener }
+            const bitmap = await createImageBitmap(blob)
+            const canvas = document.createElement('canvas')
+            canvas.width = bitmap.width
+            canvas.height = bitmap.height
+            const context = canvas.getContext('2d')
+            context.drawImage(bitmap, 0, 0)
+            bitmap.close()
+            return { closed: dialog.state === 'closed', result: blob.type,
+                size: [canvas.width, canvas.height], pixel: Array.from(context.getImageData(16, 12, 1, 1).data),
+                clipSize, restored: document.activeElement === opener }
+        })
+        if (scenario.cancel) assert.deepEqual(result, { closed: true, result: null, restored: true })
+        else assert.deepEqual(result, { closed: true, result: 'image/png', size: [32, 24], pixel: [40, 171, 81, 255],
+            clipSize: { width: initial.viewport[0], height: initial.viewport[1] }, restored: true })
+    })
+}
+
 testInBrowser('a dialog in a shadow root cycles its controls and restores the opener on Escape', async page => {
     await page.evaluate(async () => {
         const { CropperDialog } = await import('/src/index.js')

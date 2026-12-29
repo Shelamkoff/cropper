@@ -56,11 +56,12 @@
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
     display: flex;
     flex-direction: column;
+    box-sizing: border-box;
     gap: 12px;
     padding: 16px;
     max-width: calc(100vw - 32px);
     max-height: calc(100vh - 32px);
-    overflow: hidden;
+    overflow: auto;
 }
 
 /* ── Title ──────────────────────────────────────────────── */
@@ -71,13 +72,22 @@
     color: var(--_text);
     text-align: center;
     padding: 0 0 4px;
+    flex-shrink: 0;
 }
 
 /* ── Container (wraps viewport) ─────────────────────────── */
 
 .oe-cropper-container {
     display: flex;
+    flex-direction: column;
+    align-items: center;
     justify-content: center;
+    /* Keep a usable crop area even if the remaining controls need scrolling. */
+    min-height: 4rem;
+}
+
+.oe-cropper-container > .oe-cropper-viewport {
+    max-width: 100%;
 }
 
 /* ── Viewport ───────────────────────────────────────────── */
@@ -161,6 +171,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    flex-wrap: wrap;
+    flex-shrink: 0;
     gap: 8px;
     padding: 4px 0;
 }
@@ -241,6 +253,7 @@
     gap: 8px;
     justify-content: flex-end;
     padding: 4px 0 0;
+    flex-shrink: 0;
 }
 
 .oe-cropper-btn {
