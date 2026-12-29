@@ -476,3 +476,31 @@ test('setTransform accepts the exported TransformState and partial accessors', a
     cropper.setTransform(Object.create({ y: 12 }))
     assert.deepEqual(cropper.getTransform(), { x: 7, y: 12, scale: 3, rotation: 0 })
 })
+
+test('stacked dialogs focus and restore their controls without Array.prototype.at', async t => {
+    const doc = page(t)
+    const trigger = doc.querySelector('button')
+    trigger.focus()
+    const first = new CropperDialog('first.png', { ownerDocument: doc })
+    const second = new CropperDialog('next.png', { ownerDocument: doc })
+    t.after(() => { second.destroy(); first.destroy() })
+
+    const at = Array.prototype.at
+    try {
+        Array.prototype.at = undefined
+        first.open()
+        await Promise.resolve()
+        assert.ok(first.element.contains(doc.activeElement))
+        second.open()
+        await Promise.resolve()
+        assert.ok(second.element.contains(doc.activeElement))
+        second.cancel()
+        await second.result
+        assert.ok(first.element.contains(doc.activeElement))
+        first.cancel()
+        await first.result
+        assert.equal(doc.activeElement, trigger)
+    } finally {
+        Array.prototype.at = at
+    }
+})

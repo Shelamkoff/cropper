@@ -11,6 +11,12 @@ const dialogStates = new WeakMap()
 
 let nextDialogId = 0
 
+/** @param {Document} document */
+function topDialog(document) {
+    const dialogs = dialogStates.get(document)?.dialogs
+    return dialogs?.[dialogs.length - 1]
+}
+
 /** Resolve focus in the same tree as the controls, including shadow roots. */
 function activeElementFor(element) {
     const root = /** @type {Document | ShadowRoot} */ (element.getRootNode())
@@ -276,7 +282,7 @@ export class CropperDialog {
         }
 
         queueMicrotask(() => {
-            if (this.#state !== 'open' || dialogStates.get(document)?.dialogs.at(-1) !== this) return
+            if (this.#state !== 'open' || topDialog(document) !== this) return
             this.#dialog.focus({ preventScroll: true })
         })
         return this
@@ -449,7 +455,7 @@ export class CropperDialog {
                 : null
         if (wasTop && focusTarget) {
             queueMicrotask(() => {
-                if (focusTarget.isConnected && dialogStates.get(document)?.dialogs.at(-1) === nextDialog) {
+                if (focusTarget.isConnected && topDialog(document) === nextDialog) {
                     focusTarget.focus({ preventScroll: true })
                 }
             })
