@@ -421,8 +421,12 @@ export class Cropper {
      */
     setTransform(partial) {
         this.#assertAlive()
+        // Structural getters may synchronously edit or destroy the cropper.
+        // Merge the snapshot into the state that is current after those reads.
+        const patch = readTransform(partial)
+        this.#assertAlive()
         const prev = this.#state
-        const next = TransformState.from({ ...prev.toPlain(), ...readTransform(partial) }).clamp(this.#limits)
+        const next = TransformState.from({ ...prev.toPlain(), ...patch }).clamp(this.#limits)
         if (next.equals(prev)) return
 
         this.#state = next

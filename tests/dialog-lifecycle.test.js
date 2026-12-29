@@ -636,6 +636,56 @@ test('setTransform accepts the exported TransformState and partial accessors', a
     assert.deepEqual(cropper.getTransform(), { x: 7, y: 12, scale: 3, rotation: 0 })
 })
 
+test('setTransform reads partial accessors before merging the current live transform', async t => {
+    const doc = decodedImagePage(t)
+    const cropper = new Cropper({ ownerDocument: doc, source: 'photo.png', interactions: [] })
+    t.after(() => cropper.destroy())
+    await waitForReady(cropper)
+    const initial = cropper.getTransform()
+    const edits = []
+    cropper.on('change', ({ transform }) => edits.push(transform))
+    let reads = 0
+    cropper.setTransform(Object.create({
+        get x() {
+            reads++
+            cropper.setTransform({ y: 71, x: 25 })
+            return 12
+        },
+    }))
+    assert.equal(reads, 1)
+    assert.deepEqual(edits, [{ ...initial, x: 25, y: 71 }, { ...initial, x: 12, y: 71 }])
+    const sentinel = new Error('partial read failed')
+    assert.throws(() => cropper.setTransform({
+        get scale() { cropper.setTransform({ y: 73 }); throw sentinel },
+    }), error => error === sentinel)
+    cropper.setTransform({
+        get x() { cropper.setTransform({ y: 75 }); return 12 },
+    })
+    assert.deepEqual(edits.slice(2), [{ ...initial, x: 12, y: 73 }, { ...initial, x: 12, y: 75 }])
+    assert.deepEqual(cropper.getTransform(), edits[3])
+    assert.equal(cropper.element.querySelector('img').style.transform, 'translate(12px, 75px) rotate(0deg)')
+})
+
+test('setTransform cannot publish a retired transform after an accessor destroys the cropper', async t => {
+    const doc = decodedImagePage(t)
+    for (const throws of [false, true]) {
+        const cropper = new Cropper({ ownerDocument: doc, source: 'photo.png', interactions: [] })
+        await waitForReady(cropper)
+        const initial = cropper.getTransform()
+        const events = []
+        cropper.on('change', () => events.push('change'))
+        cropper.on('destroy', () => events.push('destroy'))
+        const sentinel = new Error('partial read failed after destroy')
+        assert.throws(() => cropper.setTransform({
+            get x() { cropper.destroy(); if (throws) throw sentinel; return 12 },
+        }), error => throws ? error === sentinel : /destroyed/.test(error.message))
+        assert.deepEqual(cropper.getTransform(), initial)
+        assert.equal(cropper.ready, false)
+        assert.equal(cropper.element, null)
+        assert.deepEqual(events, ['destroy'])
+    }
+})
+
 test('stacked dialogs focus and restore their controls without Array.prototype.at', async t => {
     const doc = page(t)
     const trigger = doc.querySelector('button')

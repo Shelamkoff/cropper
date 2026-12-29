@@ -2939,3 +2939,65 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
         ])
     })
 }
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`partial transform reads merge the current live state and preserve getter errors (${modulePath})`, async page => {
+        const cases = await page.evaluate(async modulePath => {
+            const { Cropper } = await import(modulePath)
+            const canvas = document.createElement('canvas')
+            canvas.width = 400; canvas.height = 200
+            const receipts = []
+            for (const action of ['plain', 'nested', 'explicit', 'revert', 'same', 'unchanged', 'throw', 'destroy', 'destroyAndThrow']) {
+                const host = document.body.appendChild(document.createElement('div'))
+                const cropper = new Cropper({ source: canvas.toDataURL(), container: host, viewportSize: 200, interactions: [] })
+                try {
+                    await new Promise((resolve, reject) => {
+                        cropper.once('ready', resolve); cropper.once('error', ({ error }) => reject(error))
+                    })
+                    const initial = cropper.getTransform()
+                    const events = []
+                    cropper.on('change', ({ transform }) => events.push(transform))
+                    cropper.on('destroy', () => events.push('destroy'))
+                    let reads = 0
+                    const sentinel = new Error('partial accessor failed')
+                    let outcome = 'returned'
+                    try {
+                        cropper.setTransform(Object.create({
+                            get x() {
+                                reads++
+                                if (action === 'nested' || action === 'unchanged' || action === 'throw') cropper.setTransform({ y: 71 })
+                                if (action === 'explicit' || action === 'revert') cropper.setTransform({ x: 25, y: 71 })
+                                if (action === 'same') cropper.setTransform({ x: 12, y: 71 })
+                                if (action === 'destroy' || action === 'destroyAndThrow') cropper.destroy()
+                                if (action === 'throw' || action === 'destroyAndThrow') throw sentinel
+                                return action === 'unchanged' || action === 'revert' ? initial.x : 12
+                            },
+                        }))
+                    } catch (error) { outcome = error === sentinel ? 'original' : error.message }
+                    const preview = cropper.element?.querySelector('img')
+                    receipts.push({ action, initial, transform: cropper.getTransform(), events: [...events], reads, outcome,
+                        ready: cropper.ready, mounted: !!host.querySelector('.oe-cropper-viewport'),
+                        preview: preview ? new DOMMatrix(getComputedStyle(preview).transform).e + ',' + new DOMMatrix(getComputedStyle(preview).transform).f : null })
+                } finally { cropper.destroy(); host.remove() }
+            }
+            return receipts
+        }, modulePath)
+        const initial = { x: 0, y: 50, scale: 1, rotation: 0 }
+        const edited = (x, y) => ({ ...initial, x, y })
+        const expected = [
+            ['plain', edited(12, 50), [edited(12, 50)], 'returned', true],
+            ['nested', edited(12, 71), [edited(0, 71), edited(12, 71)], 'returned', true],
+            ['explicit', edited(12, 71), [edited(25, 71), edited(12, 71)], 'returned', true],
+            ['revert', edited(0, 71), [edited(25, 71), edited(0, 71)], 'returned', true],
+            ['same', edited(12, 71), [edited(12, 71)], 'returned', true],
+            ['unchanged', edited(0, 71), [edited(0, 71)], 'returned', true],
+            ['throw', edited(0, 71), [edited(0, 71)], 'original', true],
+            ['destroy', initial, ['destroy'], 'Cropper is destroyed', false],
+            ['destroyAndThrow', initial, ['destroy'], 'original', false],
+        ].map(([action, transform, events, outcome, ready]) => ({
+            action, initial, transform, events, reads: 1, outcome, ready, mounted: ready,
+            preview: ready ? transform.x + ',' + transform.y : null,
+        }))
+        assert.deepEqual(cases, expected)
+    })
+}
