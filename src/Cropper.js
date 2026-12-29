@@ -228,7 +228,9 @@ export class Cropper {
                 const nextFit = calcFitScale(imageSize, size)
                 const ratio = nextFit / previousFit
 
-                this.#state = this.#remapForResize(this.#state, previousSize, size, ratio)
+                const previous = this.#state
+                const next = this.#remapForResize(previous, previousSize, size, ratio)
+                this.#state = next
                 this.#initialState = this.#remapForResize(this.#initialState, previousSize, size, ratio)
                 this.#viewportSize = size
                 this.#viewport?.applyTransform(this.#state)
@@ -238,6 +240,10 @@ export class Cropper {
                     this.#events.emit('error', {
                         error: error instanceof Error ? error : new Error(String(error)),
                     })
+                }
+                // A custom shape or error listener can replace the transform or destroy the cropper.
+                if (!this.#destroyed && this.#state === next && !next.equals(previous)) {
+                    this.#events.emit('change', { transform: next.toPlain() })
                 }
             }
 

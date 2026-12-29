@@ -99,6 +99,30 @@ test('mount, change, reset and dispose keep the author transform isolated', asyn
     assert.throws(() => cropper.setTransform({ x: 1 }), /destroyed/)
 })
 
+test('a responsive fit updates the preview even when no transform change is needed', async t => {
+    const doc = decodedImagePage(t)
+    let resize
+    doc.defaultView.ResizeObserver = class {
+        constructor(notify) { resize = (width, height) => notify([{ contentRect: { width, height } }]) }
+        observe() {}
+        disconnect() {}
+    }
+    const cropper = new Cropper({ source: 'portrait.png', container: doc.body, viewportSize: 200 })
+    t.after(() => cropper.destroy())
+    await new Promise((resolve, reject) => {
+        cropper.once('ready', resolve)
+        cropper.once('error', ({ error }) => reject(error))
+    })
+    const changes = []
+    cropper.on('change', ({ transform }) => changes.push(transform))
+    resize(400, 200)
+    assert.deepEqual(changes, [{ x: 0, y: 0, scale: 1, rotation: 0 }])
+    assert.deepEqual(cropper.getTransform(), changes[0])
+    resize(200, 100)
+    assert.equal(cropper.element.querySelector('img').style.width, '200px')
+    assert.equal(changes.length, 1)
+})
+
 test('toolbar edits the preview and abort restores focus without committing a crop', async t => {
     const doc = decodedImagePage(t)
     const trigger = doc.querySelector('button')

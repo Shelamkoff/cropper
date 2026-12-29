@@ -179,6 +179,58 @@ testInBrowser('reset emits change only when it restores a different transform', 
     ])
 })
 
+testInBrowser('responsive remapping notifies change listeners when the public transform changes', async page => {
+    const result = await page.evaluate(async () => {
+        const { Cropper } = await import('/src/index.js')
+        const source = document.createElement('canvas')
+        source.width = 400
+        source.height = 200
+        const cropper = new Cropper({
+            source: source.toDataURL(), container: document.body, viewportSize: 200,
+            output: { width: 32, format: 'image/png' },
+        })
+        try {
+            await new Promise((resolve, reject) => {
+                cropper.once('ready', resolve)
+                cropper.once('error', ({ error }) => reject(error))
+            })
+            const viewport = cropper.element
+            const image = viewport.querySelector('img')
+            const changes = []
+            cropper.on('change', ({ transform }) => changes.push(transform))
+            cropper.setTransform({ x: 20, y: 60 })
+            const settleLayout = () => new Promise(resolve =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            viewport.style.width = '400px'
+            await settleLayout()
+            const current = cropper.getTransform()
+            const preview = new DOMMatrix(getComputedStyle(image).transform)
+            let cropped
+            cropper.once('crop', ({ transform }) => { cropped = transform })
+            const blob = await cropper.crop()
+            const resizeChanges = [...changes]
+
+            // A proportional resize of a fitted image changes its width, not its transform.
+            cropper.reset()
+            changes.length = 0
+            viewport.style.width = '200px'
+            viewport.style.height = '100px'
+            await settleLayout()
+            return { current, resizeChanges, preview: [preview.e, preview.f], cropped,
+                format: blob.type, fittedWidth: image.width, fittedChanges: changes }
+        } finally { cropper.destroy() }
+    })
+    const before = { x: 20, y: 60, scale: 1, rotation: 0 }
+    const after = { x: 40, y: 20, scale: 1, rotation: 0 }
+    assert.deepEqual(result.current, after)
+    assert.deepEqual(result.resizeChanges, [before, after])
+    assert.deepEqual(result.preview, [after.x, after.y])
+    assert.deepEqual(result.cropped, after)
+    assert.equal(result.format, 'image/png')
+    assert.equal(result.fittedWidth, 200)
+    assert.deepEqual(result.fittedChanges, [])
+})
+
 testInBrowser('horizontal wheel movement leaves zoom and the host event unchanged', async page => {
     const viewport = await mountInteractiveCropper(page)
     await viewport.hover()
