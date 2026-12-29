@@ -1370,3 +1370,72 @@ testInBrowser('custom light and shadow controls own consumed keys while ordinary
         }
     }
 })
+
+testInBrowser('a modal opened by custom shape cleanup restores the original opener in its iframe', async page => {
+    for (const [nested, focusElsewhere] of [[false, false], [true, false], [false, true]]) {
+        const result = await page.evaluate(async ({ nested, focusElsewhere }) => {
+            const { CropperDialog } = await import('/src/index.js')
+            const frame = document.createElement('iframe')
+            document.body.append(frame)
+            const doc = frame.contentDocument
+            const source = doc.createElement('canvas').toDataURL()
+            const opener = doc.createElement('button')
+            opener.textContent = 'Open cropper'
+            const other = doc.createElement('button')
+            other.textContent = 'Other host control'
+            doc.body.append(opener, other)
+            opener.focus()
+            const options = { ownerDocument: doc, toolbar: false }
+            let first, second, outer
+            try {
+                if (nested) {
+                    outer = new CropperDialog(source, options).open()
+                    await Promise.resolve()
+                }
+                const trigger = outer?.element.querySelector('.oe-cropper-btn--cancel') ?? opener
+                trigger.focus()
+                const shapeStrategy = {
+                    renderMask(_size, ownerDocument) {
+                        const mask = ownerDocument.createElement('div')
+                        const control = ownerDocument.createElement('button')
+                        control.className = 'custom-focus-control'
+                        control.textContent = 'Custom mask control'
+                        mask.attachShadow({ mode: 'open' }).append(control)
+                        return mask
+                    },
+                    getClipRegion({ width, height }) {
+                        return { type: 'rect', cx: width / 2, cy: height / 2, rx: width / 2, ry: height / 2 }
+                    },
+                    update() {},
+                    destroy() {
+                        if (focusElsewhere) other.focus()
+                        second = new CropperDialog(source, options).open()
+                    },
+                }
+                first = new CropperDialog(source, { ...options, shapeStrategy }).open()
+                while (first.element.querySelector('.oe-cropper-btn--confirm').disabled) {
+                    await new Promise(resolve => requestAnimationFrame(resolve))
+                }
+                const mask = first.element.querySelector('.oe-cropper-viewport > div')
+                mask.shadowRoot.querySelector('button').focus()
+                if (mask.shadowRoot.activeElement?.className !== 'custom-focus-control') throw new Error('mask focus missing')
+                first.cancel()
+                await first.result
+                const nextHasFocus = second.element.contains(doc.activeElement)
+                second.cancel()
+                await second.result
+                const restoredTrigger = doc.activeElement === (focusElsewhere ? other : trigger)
+                outer?.cancel()
+                if (outer) await outer.result
+                return { nextHasFocus, restoredTrigger, restoredHost: doc.activeElement === (focusElsewhere ? other : opener) }
+            } finally {
+                first?.destroy()
+                second?.destroy()
+                outer?.destroy()
+                frame.remove()
+            }
+        }, { nested, focusElsewhere })
+        assert.deepEqual(result, { nextHasFocus: true, restoredTrigger: true, restoredHost: true },
+            `nested=${nested}, focusElsewhere=${focusElsewhere}`)
+    }
+})

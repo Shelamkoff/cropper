@@ -9,6 +9,27 @@ const DEFAULT_LIMITS = { minScale: 0.2, maxScale: 10, allowRotation: false }
 /** @type {WeakMap<Document, { dialogs: CropperDialog[], handler: (event: KeyboardEvent) => void }>} */
 const dialogStates = new WeakMap()
 
+/** @type {WeakMap<Node, HTMLElement | null>} */
+const retiringFocus = new WeakMap()
+
+/** Preserve the host opener when a custom cleanup opens a successor modal. */
+function restorationTarget(element) {
+    let target = element
+    const visited = new Set()
+    for (let node = target; node;) {
+        if (retiringFocus.has(node)) {
+            // A host can have moved the previous opener into a closing dialog.
+            if (visited.has(node)) return null
+            visited.add(node)
+            target = retiringFocus.get(node)
+            node = target
+        } else {
+            node = node.parentNode ?? node.host
+        }
+    }
+    return target
+}
+
 let nextDialogId = 0
 
 /** @param {Document} document */
@@ -260,7 +281,7 @@ export class CropperDialog {
         }
         let active = activeElementFor(container)
         while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
-        this.#previousFocus = isHTMLElement(active) ? active : null
+        this.#previousFocus = isHTMLElement(active) ? restorationTarget(active) : null
         // A connection callback can open another dialog or settle this one.
         this.#state = 'open'
         try {
@@ -431,6 +452,7 @@ export class CropperDialog {
         const document = this.#ownerDocument
         const openDialogs = dialogStates.get(document)?.dialogs ?? []
         const wasTop = unregisterOpenDialog(this, document)
+        const nextDialog = topDialog(document)
         // A surviving dialog can have been opened from a control inside this
         // one. Transfer its restoration target before removing that control.
         for (const dialog of openDialogs) {
@@ -447,15 +469,22 @@ export class CropperDialog {
         this.#abortHandler = null
         this.#listenerController.abort()
 
-        this.#cropper?.destroy()
-        this.#cropper = null
-        this.#source = null
-        this.#options = {}
-        this.#toolbar?.destroy()
-        this.#toolbar = null
-        this.#overlay.remove()
+        // A custom shape/interaction cleanup can open a successor while the
+        // focused control still belongs to this retiring overlay. Resolve its
+        // opener at open(), before removal also detaches the control itself.
+        retiringFocus.set(this.#overlay, previousFocus)
+        try {
+            this.#cropper?.destroy()
+            this.#cropper = null
+            this.#source = null
+            this.#options = {}
+            this.#toolbar?.destroy()
+            this.#toolbar = null
+            this.#overlay.remove()
+        } finally {
+            retiringFocus.delete(this.#overlay)
+        }
 
-        const nextDialog = openDialogs[openDialogs.length - 1]
         const nextDialogFocus = nextDialog?.#dialog
         if (wasTop) {
             queueMicrotask(() => {
