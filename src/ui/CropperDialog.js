@@ -65,8 +65,18 @@ function handleDocumentKeydown(event, openDialogs) {
 
     const root = dialog.element.querySelector('.oe-cropper-dialog')
     if (!root) return
-    const focusable = [...root.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])')]
-        .filter(element => !/** @type {HTMLElement} */ (element).hidden)
+    const view = root.ownerDocument.defaultView
+    const hasLayout = root.getClientRects().length > 0
+    const candidates = [...root.querySelectorAll('button, input, [tabindex]')]
+        .filter(element => {
+            if (element.tabIndex < 0 || element.matches(':disabled') || element.closest('[hidden], [inert]')) return false
+            const style = view?.getComputedStyle(element)
+            return !(hasLayout && element.getClientRects().length === 0) && style?.display !== 'none'
+                && !['hidden', 'collapse'].includes(style?.visibility)
+        })
+    const positive = candidates.filter(element => element.tabIndex > 0).sort((a, b) => a.tabIndex - b.tabIndex)
+    const ordinary = candidates.filter(element => element.tabIndex === 0)
+    const focusable = [...positive, ...ordinary]
     if (focusable.length === 0) {
         event.preventDefault()
         /** @type {HTMLElement} */ (root).focus({ preventScroll: true })
@@ -83,6 +93,32 @@ function handleDocumentKeydown(event, openDialogs) {
         const scrollable = (root.scrollHeight > root.clientHeight && ['auto', 'scroll'].includes(style?.overflowY))
             || (root.scrollWidth > root.clientWidth && ['auto', 'scroll'].includes(style?.overflowX))
         control.focus({ preventScroll: !scrollable })
+    }
+    if (positive.length) {
+        // Positive tab stops are visited before the ordinary DOM sequence.
+        // Native navigation among them may otherwise enter unrelated host
+        // controls with an interleaved positive tabindex. Keep that segment
+        // explicitly inside the topmost dialog, then let ordinary Tab work.
+        if (active === root || !root.contains(active)) {
+            event.preventDefault()
+            focusBoundary(event.shiftKey ? last : first)
+            return
+        }
+        const index = positive.indexOf(active)
+        if (index >= 0) {
+            event.preventDefault()
+            const target = event.shiftKey ? positive[index - 1] ?? last : positive[index + 1] ?? ordinary[0] ?? first
+            focusBoundary(target)
+            return
+        }
+        if (event.shiftKey && active === ordinary[0]) {
+            event.preventDefault()
+            focusBoundary(positive[positive.length - 1])
+        } else if (!event.shiftKey && active === last) {
+            event.preventDefault()
+            focusBoundary(first)
+        }
+        return
     }
     if (event.shiftKey && (active === first || active === root || !root.contains(active))) {
         event.preventDefault()

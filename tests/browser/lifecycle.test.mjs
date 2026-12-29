@@ -2123,3 +2123,98 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+for (const mode of ['positive', 'ordinary', 'constrained']) {
+    testInBrowser(`custom crop mask Tab order stays inside the dialog (${mode})`, async page => {
+        if (mode === 'constrained') await page.setViewportSize({ width: 568, height: 200 })
+        await page.evaluate(async mode => {
+            const { CropperDialog } = await import('/src/index.js')
+            const source = document.createElement('canvas')
+            source.width = source.height = 128
+            source.getContext('2d').fillRect(0, 0, 128, 128)
+            const opener = document.createElement('button')
+            opener.id = 'tab-opener'; opener.textContent = 'Open dialog'
+            const outside = document.createElement('button')
+            outside.id = 'tab-outside'; outside.textContent = 'Outside the dialog'
+            outside.tabIndex = mode === 'ordinary' ? 0 : 2
+            document.body.append(opener, outside); opener.focus()
+            let mask
+            const shapeStrategy = {
+                renderMask(_size, doc) {
+                    mask = doc.createElement('div')
+                    mask.style.cssText = 'position:absolute;inset:0;display:flex;align-items:flex-start;gap:4px;pointer-events:none'
+                    for (const [name, tabIndex] of [['p3', 3], ['p1', 1], ['p1b', 1], ['p4', 4], ['p5', 5], ['zero', 0]]) {
+                        const button = doc.createElement('button')
+                        button.id = name; button.textContent = name
+                        button.tabIndex = mode === 'ordinary' ? 0 : tabIndex
+                        button.style.pointerEvents = 'auto'
+                        if (name === 'p4') button.style.display = 'none'
+                        if (name === 'p5') button.disabled = true
+                        mask.append(button)
+                    }
+                    return mask
+                },
+                getClipRegion(size) { return { type: 'rect', cx: size.width / 2, cy: size.height / 2, rx: size.width / 2, ry: size.height / 2 } },
+                update() {}, destroy() { mask?.remove() },
+            }
+            window.tabDialog = new CropperDialog(source.toDataURL(), {
+                viewportSize: 300, limits: { allowRotation: false }, shapeStrategy,
+            }).open()
+        }, mode)
+        await page.waitForFunction(() => !document.querySelector('.oe-cropper-btn--confirm').disabled)
+        const read = () => page.evaluate(() => {
+            const active = document.activeElement
+            return { name: active.id || active.getAttribute('aria-label') || active.textContent.trim(),
+                inside: window.tabDialog.element.contains(active) }
+        })
+        const expectFocus = async name => {
+            assert.deepEqual(await read(), { name, inside: true })
+        }
+        const forward = async names => {
+            for (const name of names) { await page.keyboard.press('Tab'); await expectFocus(name) }
+        }
+        const backward = async names => {
+            for (const name of names) { await page.keyboard.press('Shift+Tab'); await expectFocus(name) }
+        }
+        try {
+            const ordinary = ['Image crop area', 'zero', 'Zoom out', 'Zoom out / Zoom in', 'Zoom in', 'Reset', 'Cancel', 'Apply']
+            const initial = mode === 'ordinary'
+                ? ['Image crop area', 'p3', 'p1', 'p1b', ...ordinary.slice(1)]
+                : ['p1', 'p1b', 'p3', ...ordinary]
+            // Start at the actual focused dialog root. Wrap from the final
+            // footer control through the first native-priority destination.
+            await forward(initial)
+            await forward([initial[0]])
+            await backward(['Apply', ...initial.slice(0, -1).reverse()])
+            if (mode !== 'ordinary') {
+                // The native document order has an outside tabindex=2
+                // between p1/p1b and p3. It must not receive the next Tab.
+                await page.locator('#p1').focus()
+                await expectFocus('p1')
+                await page.locator('#p1').evaluate(button => button.addEventListener('keydown', event => {
+                    if (event.key === 'Tab') event.preventDefault()
+                }, { once: true }))
+                await forward(['p1', 'p1b', 'p3', 'Image crop area'])
+                await backward(['p3', 'p1b', 'p1'])
+                // Dynamic ordinary hidden/disabled positive controls become
+                // reachable in their numbered positions when enabled.
+                await page.locator('#p4').evaluate(button => { button.style.display = '' })
+                await page.locator('#p5').evaluate(button => { button.disabled = false })
+                await page.locator('#p3').focus()
+                await forward(['p4', 'p5', 'Image crop area'])
+                await backward(['p5', 'p4', 'p3'])
+                if (mode === 'constrained') {
+                    await page.getByRole('button', { name: 'Apply', exact: true }).focus()
+                    await forward(['p1'])
+                    assert.equal(await page.locator('#p1').evaluate(button => {
+                        const root = button.closest('.oe-cropper-dialog'), r = root.getBoundingClientRect(), b = button.getBoundingClientRect()
+                        return b.top >= r.top && b.bottom <= r.bottom
+                    }), true, 'wrapping to a positive control reveals it in the short scrollable dialog')
+                }
+            }
+            await page.keyboard.press('Escape')
+            assert.deepEqual(await page.evaluate(async () => ({ result: await window.tabDialog.result,
+                restored: document.activeElement.id })), { result: null, restored: 'tab-opener' })
+        } finally { await page.evaluate(() => window.tabDialog.destroy()) }
+    })
+}
