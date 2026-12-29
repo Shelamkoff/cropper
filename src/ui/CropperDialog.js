@@ -34,8 +34,9 @@ function containsFocus(container, element) {
 /** @param {KeyboardEvent} event */
 function handleDocumentKeydown(event, openDialogs) {
     const dialog = openDialogs[openDialogs.length - 1]
-    if (!dialog || event.isComposing || event.keyCode === 229) return
+    if (!dialog || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
+        event.preventDefault()
         dialog.cancel()
         return
     }

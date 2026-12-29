@@ -1295,3 +1295,78 @@ testInBrowser('keyboard crop areas have a meaningful default or localized access
         await page.evaluate(() => { window.namedDialog?.destroy(); window.namedCroppers.forEach(cropper => cropper.destroy()) })
     }
 })
+
+testInBrowser('custom light and shadow controls own consumed keys while ordinary modal keys still work', async page => {
+    for (const shadow of [false, true]) {
+        await page.evaluate(async shadow => {
+            const { CropperDialog } = await import('/src/index.js')
+            const source = document.createElement('canvas').toDataURL()
+            const opener = document.createElement('button')
+            opener.id = 'key-owner-opener'
+            opener.textContent = 'Open cropper'
+            document.body.append(opener)
+            opener.focus()
+            const outer = new CropperDialog(source).open()
+            const invoking = outer.element.querySelector('.oe-cropper-btn--cancel')
+            invoking.focus()
+            window.consumeCustomEscape = true
+            const shapeStrategy = {
+                renderMask(_size, doc) {
+                    const mask = doc.createElement('div')
+                    const input = doc.createElement('input')
+                    input.setAttribute('aria-label', 'Custom mask input')
+                    ;(shadow ? mask.attachShadow({ mode: 'open' }) : mask).append(input)
+                    input.addEventListener('keydown', event => {
+                        if (window.consumeCustomEscape && event.key === 'Escape') event.preventDefault()
+                    })
+                    return mask
+                },
+                getClipRegion({ width, height }) {
+                    return { type: 'rect', cx: width / 2, cy: height / 2, rx: width / 2, ry: height / 2 }
+                },
+                update() {},
+                destroy() {},
+            }
+            const inner = new CropperDialog(source, { shapeStrategy }).open()
+            window.keyOwner = { outer, inner, invoking, opener }
+        }, shadow)
+        try {
+            const top = page.locator('.oe-cropper-overlay').last()
+            const input = top.getByRole('textbox', { name: 'Custom mask input' })
+            const last = top.getByRole('button', { name: 'Apply' })
+            const viewport = top.locator('.oe-cropper-viewport')
+            await input.waitFor()
+            await last.waitFor({ state: 'visible' })
+            await page.waitForFunction(() => !window.keyOwner.inner.element.querySelector('.oe-cropper-btn--confirm').disabled)
+            await input.focus()
+            await page.keyboard.press('Escape')
+            assert.equal(await page.evaluate(() => window.keyOwner.inner.state), 'open')
+            assert.ok(await input.evaluate(el => el.matches(':focus')))
+
+            await last.focus()
+            await last.evaluate(el => el.addEventListener('keydown', event => {
+                if (event.key === 'Tab') event.preventDefault()
+            }, { once: true }))
+            await page.keyboard.press('Tab')
+            assert.ok(await last.evaluate(el => el.matches(':focus')), 'a consumed Tab moved focus')
+            await page.keyboard.press('Tab')
+            assert.ok(await viewport.evaluate(el => el.matches(':focus')), 'ordinary Tab did not wrap')
+
+            await input.focus()
+            await page.evaluate(() => { window.consumeCustomEscape = false })
+            await page.keyboard.press('Escape')
+            await page.waitForFunction(() => window.keyOwner.inner.state === 'closed'
+                && document.activeElement === window.keyOwner.invoking)
+            assert.equal(await page.evaluate(() => window.keyOwner.outer.state), 'open')
+            await page.keyboard.press('Escape')
+            await page.waitForFunction(() => window.keyOwner.outer.state === 'closed'
+                && document.activeElement === window.keyOwner.opener)
+        } finally {
+            await page.evaluate(() => {
+                window.keyOwner.inner.destroy()
+                window.keyOwner.outer.destroy()
+                window.keyOwner.opener.remove()
+            })
+        }
+    }
+})

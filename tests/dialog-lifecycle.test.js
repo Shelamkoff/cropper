@@ -572,3 +572,68 @@ test('closing a child modal restores its invoking control in the surviving dialo
     await first.result
     assert.equal(doc.activeElement, trigger)
 })
+
+for (const shadow of [false, true]) {
+    test(`dialog respects custom control key ownership in ${shadow ? 'shadow' : 'light'} DOM`, async t => {
+        const doc = decodedImagePage(t)
+        const source = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%224%22 height=%224%22/%3E'
+        const trigger = doc.querySelector('button')
+        trigger.focus()
+        const outer = new CropperDialog(source, { ownerDocument: doc }).open()
+        t.after(() => outer.destroy())
+        await new Promise(resolve => setImmediate(resolve))
+        const invoking = outer.element.querySelector('.oe-cropper-btn--cancel')
+        invoking.focus()
+        let input
+        let consumeEscape = true
+        const shapeStrategy = {
+            renderMask(_size, ownerDocument) {
+                const mask = ownerDocument.createElement('div')
+                input = ownerDocument.createElement('input')
+                ;(shadow ? mask.attachShadow({ mode: 'open' }) : mask).append(input)
+                input.addEventListener('keydown', event => {
+                    if (consumeEscape && event.key === 'Escape') event.preventDefault()
+                })
+                return mask
+            },
+            getClipRegion({ width, height }) {
+                return { type: 'rect', cx: width / 2, cy: height / 2, rx: width / 2, ry: height / 2 }
+            },
+            update() {},
+            destroy() {},
+        }
+        const dialog = new CropperDialog(source, { ownerDocument: doc, shapeStrategy }).open()
+        t.after(() => dialog.destroy())
+        await new Promise(resolve => setImmediate(resolve))
+        const key = (target, key) => {
+            const event = new doc.defaultView.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, composed: true })
+            target.dispatchEvent(event)
+            return event
+        }
+        input.focus()
+        assert.equal(input.getRootNode().activeElement, input)
+        assert.equal(key(input, 'Escape').defaultPrevented, true)
+        assert.equal(dialog.state, 'open', 'a key consumed by the custom control must not close the modal')
+        assert.equal(outer.state, 'open')
+        assert.equal(input.getRootNode().activeElement, input)
+
+        const last = dialog.element.querySelector('.oe-cropper-btn--confirm')
+        const first = dialog.element.querySelector('.oe-cropper-viewport')
+        last.focus()
+        last.addEventListener('keydown', event => { if (event.key === 'Tab') event.preventDefault() }, { once: true })
+        assert.equal(key(last, 'Tab').defaultPrevented, true)
+        assert.equal(doc.activeElement, last, 'a consumed Tab must not move modal focus')
+        assert.equal(key(last, 'Tab').defaultPrevented, true)
+        assert.equal(doc.activeElement, first, 'ordinary Tab still wraps inside the modal')
+
+        consumeEscape = false
+        input.focus()
+        assert.equal(key(input, 'Escape').defaultPrevented, true, 'the dialog consumes an Escape it handles')
+        assert.equal(await dialog.result, null)
+        assert.equal(outer.state, 'open', 'only the top dialog closes')
+        assert.equal(doc.activeElement, invoking)
+        outer.cancel()
+        assert.equal(await outer.result, null)
+        assert.equal(doc.activeElement, trigger)
+    })
+}
