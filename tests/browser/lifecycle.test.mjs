@@ -1949,3 +1949,75 @@ testInBrowser('responsive Blob snapshot falls back to original decoded pixels wh
     })
     assert.deepEqual(result, ['missing', 'reject', 'throw', 'encode'].map(mode => ({ mode, imageSize: { width: 32, height: 24 }, pixel: [255, 0, 0, 255] })))
 })
+
+for (const theme of ['light', 'dark']) {
+    for (const forcedColors of ['none', 'active']) {
+        testInBrowser(`zoom slider has visible native keyboard focus (${theme}, forced colors ${forcedColors})`, async page => {
+            await page.emulateMedia({ colorScheme: theme, forcedColors })
+            await page.evaluate(async theme => {
+                const { CropperDialog } = await import('/src/index.js')
+                const source = document.createElement('canvas')
+                source.width = source.height = 128
+                source.getContext('2d').fillRect(0, 0, 128, 128)
+                const opener = document.createElement('button')
+                opener.textContent = 'Open keyboard cropper'
+                document.body.append(opener)
+                opener.focus()
+                window.sliderFocusProbe = { opener, dialog: new CropperDialog(source.toDataURL(), {
+                    theme, viewportSize: 128, limits: { minScale: .5, maxScale: 2, allowRotation: true },
+                }).open() }
+            }, theme)
+            const viewport = page.getByRole('group', { name: 'Image crop area' })
+            const slider = page.getByRole('slider', { name: 'Zoom out / Zoom in' })
+            const zoomOut = page.getByRole('button', { name: 'Zoom out' })
+            const zoomIn = page.getByRole('button', { name: 'Zoom in' })
+            const group = slider.locator('..')
+            await page.waitForFunction(() => !document.querySelector('.oe-cropper-btn--confirm').disabled)
+            await page.mouse.move(0, 0)
+            await viewport.focus()
+            const unfocused = await group.screenshot()
+            await page.keyboard.press('Tab')
+            assert.equal(await zoomOut.evaluate(el => el === document.activeElement), true)
+            await page.keyboard.press('Tab')
+            assert.equal(await slider.evaluate(el => el === document.activeElement && el.matches(':focus-visible')), true)
+            const focused = await group.screenshot()
+            // No other control now owns focus. The group must visibly change,
+            // rather than merely exposing :focus-visible to the DOM.
+            const changedPixels = await page.evaluate(async ({ before, after }) => {
+                async function pixels(value) {
+                    const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + value)).blob())
+                    const canvas = document.createElement('canvas')
+                    canvas.width = bitmap.width; canvas.height = bitmap.height
+                    const context = canvas.getContext('2d')
+                    context.drawImage(bitmap, 0, 0)
+                    bitmap.close()
+                    return context.getImageData(0, 0, canvas.width, canvas.height).data
+                }
+                const [a, b] = await Promise.all([pixels(before), pixels(after)])
+                if (a.length !== b.length) throw new Error('Focus changed zoom group dimensions')
+                let changed = 0
+                for (let i = 0; i < a.length; i += 4) {
+                    if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) changed++
+                }
+                return changed
+            }, { before: unfocused.toString('base64'), after: focused.toString('base64') })
+            assert.ok(changedPixels > 0, 'Keyboard focus made no visual difference to the zoom group')
+            const ring = await slider.evaluate(el => {
+                const style = getComputedStyle(el)
+                return { width: style.outlineWidth, style: style.outlineStyle, offset: style.outlineOffset }
+            })
+            assert.deepEqual(ring, { width: '2px', style: 'solid', offset: '2px' })
+            const before = await viewport.locator('img').evaluate(el => parseFloat(el.style.width))
+            await page.keyboard.press('ArrowRight')
+            assert.ok(await viewport.locator('img').evaluate(el => parseFloat(el.style.width)) > before, 'Zoom slider keyboard input did not update the image')
+            await page.keyboard.press('Tab')
+            assert.equal(await zoomIn.evaluate(el => el === document.activeElement), true)
+            assert.equal(await slider.evaluate(el => getComputedStyle(el).outlineStyle), 'none')
+            await page.keyboard.press('Shift+Tab')
+            assert.equal(await slider.evaluate(el => el === document.activeElement && el.matches(':focus-visible')), true)
+            await page.keyboard.press('Escape')
+            assert.deepEqual(await page.evaluate(async () => ({ result: await window.sliderFocusProbe.dialog.result,
+                restored: document.activeElement === window.sliderFocusProbe.opener })), { result: null, restored: true })
+        })
+    }
+}
