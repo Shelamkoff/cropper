@@ -557,6 +557,75 @@ test('the dialog reads deferred viewport dimensions when opened', async t => {
     assert.equal(dialog.element.querySelector('.oe-cropper-viewport').style.width, '300px')
 })
 
+for (const action of ['abort', 'cancel', 'destroy', 'none']) {
+    test(`a dialog ${action} during deferred viewport setup retains no retired cropper`, async t => {
+        const doc = decodedImagePage(t)
+        const opener = doc.querySelector('button')
+        opener.focus()
+        const view = doc.defaultView
+        const owner = new view.AbortController()
+        const urls = new Set()
+        view.URL.createObjectURL = () => { urls.add('blob:fixture'); return 'blob:fixture' }
+        view.URL.revokeObjectURL = url => urls.delete(url)
+        let reads = 0, renders = 0, releases = 0
+        let dialog
+        const size = {
+            get width() {
+                reads++
+                if (action === 'abort') owner.abort()
+                if (action === 'cancel') dialog.cancel()
+                if (action === 'destroy') dialog.destroy()
+                return 200
+            },
+            height: 200,
+        }
+        dialog = new CropperDialog(new Blob(['fixture']), {
+            ownerDocument: doc, signal: owner.signal, viewportSize: size,
+            toolbar: false, interactions: [], shapeStrategy: {
+                renderMask(_size, ownerDocument) { renders++; return ownerDocument.createElement('div') },
+                getClipRegion() { return { type: 'rect', cx: 100, cy: 100, rx: 100, ry: 100 } },
+                update() {},
+                destroy() { releases++ },
+            },
+        })
+        t.after(() => dialog.destroy())
+        dialog.open()
+        await new Promise(resolve => view.setTimeout(resolve, 0))
+        await new Promise(resolve => setImmediate(resolve))
+        if (action === 'none') {
+            assert.equal(dialog.state, 'open')
+            assert.equal(renders, 1)
+            assert.equal(urls.size, 1)
+            dialog.cancel()
+        }
+        assert.equal(await dialog.result, null)
+        assert.equal(dialog.state, action === 'destroy' ? 'destroyed' : 'closed')
+        dialog.destroy()
+        assert.equal(reads, 1)
+        assert.equal(releases, 1)
+        assert.equal(renders, action === 'none' ? 1 : 0)
+        assert.equal(dialog.element.querySelector('.oe-cropper-viewport'), null)
+        assert.equal(dialog.element.isConnected, false)
+        assert.equal(urls.size, 0)
+        assert.equal(doc.activeElement, opener)
+    })
+}
+
+test('a deferred configuration failure after owner cancellation preserves the original error', async t => {
+    const doc = decodedImagePage(t)
+    const owner = new doc.defaultView.AbortController()
+    const failure = new Error('viewport measurement failed')
+    const dialog = new CropperDialog('portrait.png', {
+        ownerDocument: doc, signal: owner.signal,
+        viewportSize: { get width() { owner.abort(); throw failure }, height: 200 },
+    })
+    t.after(() => dialog.destroy())
+    assert.throws(() => dialog.open(), error => error === failure)
+    assert.equal(await dialog.result, null)
+    assert.equal(dialog.state, 'closed')
+    assert.equal(dialog.element.isConnected, false)
+})
+
 test('setTransform accepts the exported TransformState and partial accessors', async t => {
     const doc = decodedImagePage(t)
     const cropper = new Cropper({ ownerDocument: doc, source: 'photo.png' })

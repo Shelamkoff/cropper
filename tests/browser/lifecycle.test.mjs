@@ -1449,6 +1449,92 @@ testInBrowser('custom light and shadow controls own consumed keys while ordinary
     }
 })
 
+testInBrowser('owner cancellation during deferred dialog setup releases the local cropper and its Blob URL', async page => {
+    const receipts = await page.evaluate(async () => {
+        const { CropperDialog } = await import('/src/index.js')
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 32
+        const source = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+        const active = new Set()
+        const create = URL.createObjectURL
+        const revoke = URL.revokeObjectURL
+        URL.createObjectURL = function(blob) {
+            const url = create.call(this, blob)
+            active.add(url)
+            return url
+        }
+        URL.revokeObjectURL = function(url) {
+            active.delete(url)
+            return revoke.call(this, url)
+        }
+        const results = []
+        try {
+            for (const action of ['none', 'abort', 'cancel', 'destroy']) {
+                const owner = new AbortController()
+                const opener = document.createElement('button')
+                document.body.append(opener)
+                opener.focus()
+                const before = active.size
+                let reads = 0, renders = 0, releases = 0
+                let dialog
+                try {
+                    dialog = new CropperDialog(source, {
+                        signal: owner.signal, toolbar: false, interactions: [],
+                        viewportSize: {
+                            get width() {
+                                reads++
+                                if (action === 'abort') owner.abort()
+                                if (action === 'cancel') dialog.cancel()
+                                if (action === 'destroy') dialog.destroy()
+                                return 32
+                            },
+                            height: 32,
+                        },
+                        shapeStrategy: {
+                            renderMask(_size, ownerDocument) { renders++; return ownerDocument.createElement('div') },
+                            getClipRegion() { return { type: 'rect', cx: 16, cy: 16, rx: 16, ry: 16 } },
+                            update() {},
+                            destroy() { releases++ },
+                        },
+                    })
+                    dialog.open()
+                    if (action === 'none') {
+                        const deadline = performance.now() + 3000
+                        while (dialog.element.querySelector('.oe-cropper-btn--confirm').disabled) {
+                            if (performance.now() > deadline) throw new Error('dialog readiness timeout')
+                            await new Promise(resolve => requestAnimationFrame(resolve))
+                        }
+                        dialog.cancel()
+                    }
+                    const cancelled = await dialog.result === null
+                    const state = dialog.state
+                    // The retired cropper must release its URL before any deferred decode task.
+                    const pendingUrls = active.size - before
+                    await new Promise(resolve => setTimeout(resolve, 50))
+                    dialog.destroy()
+                    results.push({ action, cancelled, state, pendingUrls, reads, renders, releases,
+                        remainingUrls: active.size - before,
+                        viewport: !!dialog.element.querySelector('.oe-cropper-viewport'),
+                        mounted: dialog.element.isConnected, restored: document.activeElement === opener })
+                } finally {
+                    dialog?.destroy()
+                    opener.remove()
+                }
+            }
+        } finally {
+            for (const url of active) revoke.call(URL, url)
+            URL.createObjectURL = create
+            URL.revokeObjectURL = revoke
+        }
+        return results
+    })
+    assert.deepEqual(receipts, ['none', 'abort', 'cancel', 'destroy'].map(action => ({
+        action, cancelled: true, state: action === 'destroy' ? 'destroyed' : 'closed',
+        pendingUrls: 0, reads: 1, renders: action === 'none' ? 1 : 0, releases: 1,
+        remainingUrls: 0, viewport: false, mounted: false, restored: true,
+    })))
+})
+
 testInBrowser('a modal opened by custom shape cleanup restores the original opener in its iframe', async page => {
     for (const [nested, focusElsewhere] of [[false, false], [true, false], [false, true]]) {
         const result = await page.evaluate(async ({ nested, focusElsewhere }) => {

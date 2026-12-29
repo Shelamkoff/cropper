@@ -329,15 +329,21 @@ export class CropperDialog {
             toolbar: _toolbar,
             ...cropperOptions
         } = this.#options
-        this.#cropper = new Cropper({
+        const cropper = new Cropper({
             ...cropperOptions,
             source,
             container: this.#cropperContainer,
         })
+        // Deferred configuration can synchronously close the dialog during
+        // construction. Retire the local instance before publishing ownership.
+        if (this.#settled) {
+            cropper.destroy()
+            return
+        }
+        this.#cropper = cropper
         this.#source = null
         this.#options = {}
 
-        const cropper = this.#cropper
         cropper.once('ready', () => {
             if (this.#cropper !== cropper || this.#state !== 'open' || this.#settled) return
             this.#confirmButton.disabled = false
