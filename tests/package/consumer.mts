@@ -28,3 +28,13 @@ const dialog = new CropperDialog(source, { ownerDocument: document }).open()
 dialog.state satisfies CropperDialogState
 await dialog.result satisfies Blob | null
 cropperStylesUrl satisfies string
+
+// Partial configuration permits explicit undefined with ordinary strict TypeScript.
+const optionalDefaults: CropperOptions = {
+  source,
+  output: { width: undefined, fillColor: undefined },
+  limits: { minScale: undefined, maxScale: undefined, allowRotation: undefined },
+  initialTransform: { x: undefined, y: undefined, scale: undefined, rotation: undefined },
+}
+new Cropper(optionalDefaults).destroy()
+new CropperDialog(source, optionalDefaults).destroy()

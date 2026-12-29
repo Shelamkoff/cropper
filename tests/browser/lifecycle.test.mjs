@@ -3083,3 +3083,91 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
         assert.deepEqual(failures, [])
     })
 }
+
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`optional constructor settings preserve fitted defaults and encoded output (${modulePath})`, async page => {
+        const results = await page.evaluate(async path => {
+            const { Cropper, CropperDialog } = await import(path)
+            const records = []
+            const frame = document.createElement('iframe')
+            frame.style.cssText = 'width: 700px; height: 600px'
+            document.body.append(frame)
+            const doc = frame.contentDocument
+            const css = doc.createElement('link')
+            css.rel = 'stylesheet'; css.href = '/styles/cropper.css'
+            await new Promise((resolve, reject) => {
+                css.onload = resolve; css.onerror = reject; doc.head.append(css)
+            })
+            try {
+                for (const owner of [document, doc]) for (const explicit of [false, true]) {
+                    const sourceCanvas = owner.createElement('canvas')
+                    sourceCanvas.width = 200; sourceCanvas.height = 100
+                    const ctx = sourceCanvas.getContext('2d')
+                    ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 200, 100)
+                    const source = sourceCanvas.toDataURL()
+                    const output = explicit
+                        ? { width: 32, height: 24, format: 'image/png', quality: 0, fillColor: '#00ff00' }
+                        : { width: undefined, height: undefined, format: 'image/png', quality: undefined, fillColor: undefined }
+                    const limits = explicit
+                        ? { minScale: 0.5, maxScale: 2, allowRotation: true }
+                        : { minScale: undefined, maxScale: undefined, allowRotation: undefined }
+                    const initialTransform = explicit
+                        ? { x: 0, y: 0, scale: 1, rotation: 0 }
+                        : { x: undefined, y: undefined, scale: undefined, rotation: undefined }
+                    const options = { ownerDocument: owner, viewportSize: 160, shape: { type: 'free' },
+                        interactions: [], output, limits, initialTransform }
+                    const sample = async blob => {
+                        const bitmap = await owner.defaultView.createImageBitmap(blob)
+                        const result = owner.createElement('canvas')
+                        result.width = bitmap.width; result.height = bitmap.height
+                        const ctx = result.getContext('2d'); ctx.drawImage(bitmap, 0, 0)
+                        bitmap.close()
+                        return { size: [result.width, result.height], type: blob.type,
+                            top: [...ctx.getImageData(result.width / 2, 1, 1, 1).data],
+                            image: [...ctx.getImageData(result.width / 2, result.height / 4 + 1, 1, 1).data],
+                            bottom: [...ctx.getImageData(result.width / 2, result.height - 2, 1, 1).data] }
+                    }
+                    const cropper = new Cropper({ ...options, source, container: owner.body })
+                    try {
+                        await new Promise((resolve, reject) => {
+                            cropper.once('ready', resolve)
+                            cropper.once('error', ({ error }) => reject(error))
+                        })
+                        const transform = cropper.getTransform()
+                        cropper.setTransform({ x: 12, y: 14, scale: 2, rotation: 15 })
+                        cropper.reset()
+                        records.push({ kind: 'inline', explicit, transform, reset: cropper.getTransform(),
+                            output: await sample(await cropper.crop()) })
+                    } finally { cropper.destroy() }
+                    let context
+                    const dialog = new CropperDialog(source, { ...options, customInteractions: [
+                        { enabled: true, attach(ctx) { context = ctx }, detach() {} },
+                    ] }).open()
+                    try {
+                        const confirm = dialog.element.querySelector('.oe-cropper-btn--confirm')
+                        for (let frame = 0; frame < 60 && confirm.disabled && dialog.state === 'open'; frame++) {
+                            await new Promise(resolve => owner.defaultView.requestAnimationFrame(resolve))
+                        }
+                        if (confirm.disabled) throw new Error('dialog is not ready')
+                        const transform = context.getTransform()
+                        confirm.click()
+                        records.push({ kind: 'dialog', explicit, transform, output: await sample(await dialog.result) })
+                    } finally { dialog.destroy() }
+                }
+            } finally { frame.remove() }
+            return records
+        }, modulePath)
+        assert.equal(results.length, 8)
+        for (const result of results) {
+            const expected = { x: 0, y: result.explicit ? 0 : 40, scale: 1, rotation: 0 }
+            assert.deepEqual(result.transform, expected)
+            if (result.kind === 'inline') assert.deepEqual(result.reset, expected)
+            assert.deepEqual(result.output, result.explicit ? {
+                size: [32, 24], type: 'image/png', top: [255, 0, 0, 255], image: [255, 0, 0, 255], bottom: [0, 255, 0, 255],
+            } : {
+                size: [512, 512], type: 'image/png', top: [0, 0, 0, 255], image: [255, 0, 0, 255], bottom: [0, 0, 0, 255],
+            })
+        }
+    })
+}

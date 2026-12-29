@@ -12,12 +12,17 @@ const sharedFields = [
     ...Object.keys(nestedFields),
 ]
 
+// These partial constructor records override defaults only for supplied values.
+const defaultedRecords = new Set(['limits', 'output', 'initialTransform'])
+
 // Read class accessors and non-enumerable settings once. Missing fields
 // must stay absent so that they don't overwrite defaults with undefined.
-function pick(input, fields) {
+function pick(input, fields, omitUndefined = false) {
     const result = {}
     for (const key of fields) {
-        if (key in input) result[key] = input[key]
+        if (!(key in input)) continue
+        const value = input[key]
+        if (!omitUndefined || value !== undefined) result[key] = value
     }
     return result
 }
@@ -31,7 +36,7 @@ export function readOptions(input, fields, nested = Object.keys(nestedFields)) {
     for (const key of nested) {
         const value = options[key]
         if (value && typeof value === 'object' && !Array.isArray(value)) {
-            options[key] = pick(value, nestedFields[key])
+            options[key] = pick(value, nestedFields[key], defaultedRecords.has(key))
         }
     }
     return options

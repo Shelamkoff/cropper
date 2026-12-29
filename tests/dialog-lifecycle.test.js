@@ -854,3 +854,70 @@ for (const shadow of [false, true]) {
         assert.equal(doc.activeElement, trigger)
     })
 }
+
+
+for (const [section, field] of [
+    ['output', 'width'], ['output', 'fillColor'], ['limits', 'minScale'],
+    ['limits', 'maxScale'], ['limits', 'allowRotation'],
+    ['initialTransform', 'x'], ['initialTransform', 'y'],
+]) {
+    test(`constructor treats undefined ${section}.${field} as omitted`, async t => {
+        const doc = decodedImagePage(t)
+        const source = 'portrait.png'
+        const viewportSize = field === 'x' ? { width: 200, height: 75 } : 200
+        let reads = 0
+        const options = { ownerDocument: doc, viewportSize, interactions: [],
+            [section]: { get [field]() { reads++; return undefined } } }
+        const baseline = field === 'x'
+            ? { x: 25, y: 0, scale: 1, rotation: 0 }
+            : { x: 0, y: 50, scale: 1, rotation: 0 }
+        const cropper = new Cropper({ ...options, source })
+        t.after(() => cropper.destroy())
+        await new Promise((resolve, reject) => {
+            cropper.once('ready', resolve)
+            cropper.once('error', ({ error }) => reject(error))
+        })
+        assert.equal(reads, 1)
+        assert.deepEqual(cropper.getTransform(), baseline)
+        cropper.setTransform({ x: 12, y: 13, scale: 2 })
+        cropper.reset()
+        assert.deepEqual(cropper.getTransform(), baseline)
+
+        const dialog = new CropperDialog(source, options)
+        t.after(() => dialog.destroy())
+        assert.equal(reads, section === 'limits' ? 2 : 1)
+        dialog.open()
+        await new Promise(resolve => setImmediate(resolve))
+        assert.equal(reads, 2)
+        assert.equal(dialog.state, 'open')
+        assert.equal(dialog.element.querySelector('.oe-cropper-btn--confirm').disabled, false)
+        assert.equal(dialog.element.querySelector('img').style.transform,
+            `translate(${baseline.x}px, ${baseline.y}px) rotate(0deg)`)
+        dialog.cancel()
+        assert.equal(await dialog.result, null)
+    })
+}
+
+
+test('undefined constructor defaults do not admit invalid numeric, boolean or fill settings', t => {
+    const doc = decodedImagePage(t)
+    const source = 'portrait.png'
+    const options = { ownerDocument: doc, source, container: doc.querySelector('main') }
+    for (const [section, field, invalid] of [
+        ['output', 'width', [null, 0, NaN]], ['output', 'fillColor', [null, '']],
+        ['limits', 'minScale', [null, 0]], ['limits', 'maxScale', [null, 0]],
+        ['limits', 'allowRotation', [null, 0]],
+    ]) for (const value of invalid) {
+        const patch = { [section]: { [field]: value } }
+        assert.throws(() => new Cropper({ ...options, ...patch }))
+        let dialog
+        try {
+            assert.throws(() => {
+                dialog = new CropperDialog(source, { ownerDocument: doc, ...patch })
+                dialog.open()
+            })
+        } finally { dialog?.destroy() }
+        assert.equal(options.container.childElementCount, 0)
+        assert.equal(doc.querySelectorAll('.oe-cropper-overlay').length, 0)
+    }
+})
