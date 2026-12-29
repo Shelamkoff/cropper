@@ -6,7 +6,7 @@ import { clamp } from '../utils.js'
  * @implements {import('../types.d.ts').IInteractionHandler}
  */
 export class KeyboardHandler {
-    /** @type {import('../types.d.ts').InteractionContext | null} */ #ctx = null
+    /** @type {{ ctx: import('../types.d.ts').InteractionContext } | null} */ #attachment = null
     /** @type {number} */ #panStep
     /** @type {number} */ #zoomStep
     /** @type {number} */ #rotateStep
@@ -38,29 +38,34 @@ export class KeyboardHandler {
      */
     attach(ctx) {
         this.detach()
-        this.#ctx = ctx
+        this.#attachment = { ctx }
         ctx.viewportElement.addEventListener('keydown', this.#onKeyDown)
     }
 
     detach() {
-        if (!this.#ctx) return
-        this.#ctx.viewportElement.removeEventListener('keydown', this.#onKeyDown)
-        this.#ctx = null
+        if (!this.#attachment) return
+        this.#attachment.ctx.viewportElement.removeEventListener('keydown', this.#onKeyDown)
+        this.#attachment = null
     }
 
     /** @param {KeyboardEvent} e */
     #handleKeyDown(e) {
-        if (!this.enabled || !this.#ctx || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+        const attachment = this.#attachment
+        const ctx = attachment?.ctx
+        if (!this.enabled || !ctx || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
         if (e.altKey || e.ctrlKey || e.metaKey) return
         // Custom masks can contain editable controls, including inside a
         // shadow root whose host is the retargeted event target.
         for (const node of e.composedPath()) {
-            if (node === this.#ctx.viewportElement) break
+            if (node === ctx.viewportElement) break
             if (node.matches?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], [role="spinbutton"]')) return
         }
 
-        const t = this.#ctx.getTransform()
-        const { limits } = this.#ctx
+        // TransformState exposes its coordinates through prototype getters.
+        const { x, y, scale, rotation, ...extra } = ctx.getTransform()
+        const t = { ...extra, x, y, scale, rotation }
+        if (!this.enabled || this.#attachment !== attachment) return
+        const { limits } = ctx
         /** @type {import('../types.d.ts').Transform | null} */
         let next = null
 
@@ -78,18 +83,12 @@ export class KeyboardHandler {
                 next = { ...t, y: t.y + this.#panStep }
                 break
             case '+':
-            case '=': {
-                const ns = clamp(t.scale + this.#zoomStep, limits.minScale, limits.maxScale)
-                const cx = this.#ctx.viewportSize.width / 2
-                const cy = this.#ctx.viewportSize.height / 2
-                const r = ns / t.scale
-                next = { ...t, scale: ns, x: cx - (cx - t.x) * r, y: cy - (cy - t.y) * r }
-                break
-            }
+            case '=':
             case '-': {
-                const ns = clamp(t.scale - this.#zoomStep, limits.minScale, limits.maxScale)
-                const cx = this.#ctx.viewportSize.width / 2
-                const cy = this.#ctx.viewportSize.height / 2
+                const step = e.key === '-' ? -this.#zoomStep : this.#zoomStep
+                const ns = clamp(t.scale + step, limits.minScale, limits.maxScale)
+                const cx = ctx.viewportSize.width / 2
+                const cy = ctx.viewportSize.height / 2
                 const r = ns / t.scale
                 next = { ...t, scale: ns, x: cx - (cx - t.x) * r, y: cy - (cy - t.y) * r }
                 break
@@ -104,9 +103,9 @@ export class KeyboardHandler {
                 return
         }
 
-        if (next) {
+        if (next && this.enabled && this.#attachment === attachment) {
             e.preventDefault()
-            this.#ctx.setTransform(next)
+            ctx.setTransform(next)
         }
     }
 }

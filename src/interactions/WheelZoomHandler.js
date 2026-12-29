@@ -7,7 +7,7 @@ import { clamp } from '../utils.js'
  * @implements {import('../types.d.ts').IInteractionHandler}
  */
 export class WheelZoomHandler {
-    /** @type {import('../types.d.ts').InteractionContext | null} */ #ctx = null
+    /** @type {{ ctx: import('../types.d.ts').InteractionContext } | null} */ #attachment = null
     /** @type {number} */ #zoomFactor
     enabled = true
 
@@ -29,35 +29,39 @@ export class WheelZoomHandler {
      */
     attach(ctx) {
         this.detach()
-        this.#ctx = ctx
+        this.#attachment = { ctx }
         ctx.viewportElement.addEventListener('wheel', this.#onWheel, { passive: false })
     }
 
     detach() {
-        if (!this.#ctx) return
-        this.#ctx.viewportElement.removeEventListener('wheel', this.#onWheel)
-        this.#ctx = null
+        if (!this.#attachment) return
+        this.#attachment.ctx.viewportElement.removeEventListener('wheel', this.#onWheel)
+        this.#attachment = null
     }
 
     /** @param {WheelEvent} e */
     #handleWheel(e) {
-        if (!this.enabled || !this.#ctx || e.defaultPrevented || e.deltaY === 0) return
+        const attachment = this.#attachment
+        const ctx = attachment?.ctx
+        if (!this.enabled || !ctx || e.defaultPrevented || e.deltaY === 0) return
         e.preventDefault()
 
-        const t = this.#ctx.getTransform()
-        const { limits } = this.#ctx
+        const { x, y, scale, rotation } = ctx.getTransform()
+        if (!this.enabled || this.#attachment !== attachment) return
+        const { limits } = ctx
         const multiplier = e.deltaY > 0 ? (1 - this.#zoomFactor) : (1 + this.#zoomFactor)
-        const newScale = clamp(t.scale * multiplier, limits.minScale, limits.maxScale)
+        const newScale = clamp(scale * multiplier, limits.minScale, limits.maxScale)
 
         // Zoom toward cursor
-        const { x: pivotX, y: pivotY } = viewportCoordinates(this.#ctx)(e)
+        const { x: pivotX, y: pivotY } = viewportCoordinates(ctx)(e)
 
-        const ratio = newScale / t.scale
-        this.#ctx.setTransform({
-            x: pivotX - (pivotX - t.x) * ratio,
-            y: pivotY - (pivotY - t.y) * ratio,
+        const ratio = newScale / scale
+        if (!this.enabled || this.#attachment !== attachment) return
+        ctx.setTransform({
+            x: pivotX - (pivotX - x) * ratio,
+            y: pivotY - (pivotY - y) * ratio,
             scale: newScale,
-            rotation: t.rotation,
+            rotation,
         })
     }
 }

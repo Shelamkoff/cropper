@@ -16,7 +16,7 @@ function snapshot({ x, y, scale, rotation }) {
  * @implements {import('../types.d.ts').IInteractionHandler}
  */
 export class PinchZoomHandler {
-    /** @type {import('../types.d.ts').InteractionContext | null} */ #ctx = null
+    /** @type {{ ctx: import('../types.d.ts').InteractionContext } | null} */ #attachment = null
     /** @type {PinchSample | null} */ #start = null
     /** @type {PinchSample | null} */ #last = null
     /** @type {boolean} */ #active = false
@@ -45,7 +45,7 @@ export class PinchZoomHandler {
      */
     attach(ctx) {
         this.detach()
-        this.#ctx = ctx
+        this.#attachment = { ctx }
         const el = ctx.viewportElement
         el.addEventListener('touchstart', this.#onTouchStart, { passive: false })
         el.addEventListener('touchmove', this.#onTouchMove, { passive: false })
@@ -54,24 +54,27 @@ export class PinchZoomHandler {
     }
 
     detach() {
-        if (!this.#ctx) return
-        const el = this.#ctx.viewportElement
+        if (!this.#attachment) return
+        const el = this.#attachment.ctx.viewportElement
         el.removeEventListener('touchstart', this.#onTouchStart)
         el.removeEventListener('touchmove', this.#onTouchMove)
         el.removeEventListener('touchend', this.#onTouchEnd)
         el.removeEventListener('touchcancel', this.#onTouchEnd)
-        this.#ctx = null
+        this.#attachment = null
         this.#active = false
     }
 
     /** @param {TouchEvent} e */
     #handleStart(e) {
-        if (!this.enabled || !this.#ctx || e.touches.length < 2) return
+        if (!this.enabled || !this.#attachment || e.touches.length < 2) return
         if (e.defaultPrevented) {
             this.#active = false
             return
         }
-        const pair = this.#measure(e, this.#ctx)
+        const attachment = this.#attachment
+        const { ctx } = attachment
+        const pair = this.#measure(e, ctx)
+        if (!this.enabled || this.#attachment !== attachment) return
         if (pair?.retained) {
             e.preventDefault()
             return
@@ -79,18 +82,23 @@ export class PinchZoomHandler {
         this.#active = !!pair && pair.distance > 0
         if (!pair || !this.#active) return
         e.preventDefault()
+        const transform = snapshot(ctx.getTransform())
+        if (!this.#active || this.#attachment !== attachment) return
         this.#identifiers = pair.identifiers
         this.#start = {
             distance: pair.distance, midpoint: pair.midpoint,
-            transform: snapshot(this.#ctx.getTransform()),
+            transform,
         }
         this.#last = this.#start
     }
 
     /** @param {TouchEvent} e */
     #handleMove(e) {
-        if (!this.#active || !this.#start || !this.#last || !this.#ctx || e.defaultPrevented || e.touches.length < 2) return
-        const pair = this.#measure(e, this.#ctx)
+        if (!this.#active || !this.#start || !this.#last || !this.#attachment || e.defaultPrevented || e.touches.length < 2) return
+        const attachment = this.#attachment
+        const { ctx } = attachment
+        const pair = this.#measure(e, ctx)
+        if (!this.enabled || this.#attachment !== attachment) return
         if (!pair) {
             this.#active = false
             return
@@ -98,14 +106,15 @@ export class PinchZoomHandler {
         e.preventDefault()
         const { distance, midpoint } = pair
 
-        const { limits } = this.#ctx
-        const current = this.#ctx.getTransform()
+        const { limits } = ctx
+        const current = snapshot(ctx.getTransform())
+        if (!this.#active || this.#attachment !== attachment) return
         const last = this.#last
         // A wheel or programmatic edit between touch events moves the pivot.
         if (current.scale !== last.transform.scale || current.x !== last.transform.x || current.y !== last.transform.y) {
             this.#start = {
                 distance: last.distance || distance || this.#start.distance,
-                midpoint: last.midpoint, transform: snapshot(current),
+                midpoint: last.midpoint, transform: current,
             }
         }
 
@@ -121,8 +130,9 @@ export class PinchZoomHandler {
             scale: newScale,
             rotation: current.rotation,
         }
+        if (!this.#active || this.#attachment !== attachment) return
         this.#last = { distance, midpoint, transform: next }
-        this.#ctx.setTransform(next)
+        ctx.setTransform(next)
     }
 
     /** @param {TouchEvent} e */

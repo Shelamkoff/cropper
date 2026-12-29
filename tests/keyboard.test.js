@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { KeyboardHandler } from '../src/index.js'
+import { KeyboardHandler, TransformState } from '../src/index.js'
 
 test('keyboard zoom stays centered, respects its limits and releases the previous viewport', () => {
     const keyboard = new KeyboardHandler({ zoomStep: 0.5, panStep: 4, rotateStep: 30 })
@@ -96,4 +96,26 @@ test('embedded controls keep their own text and navigation keys, including in sh
     assert.deepEqual(updates, [])
     assert.equal(press(viewportElement, 'r'), false)
     assert.equal(updates[0].rotation, 15)
+})
+
+test('keyboard edits preserve all fields of a TransformState returned by a custom context', t => {
+    const keyboard = new KeyboardHandler()
+    const viewportElement = new EventTarget()
+    const updates = []
+    keyboard.attach({
+        viewportElement,
+        viewportSize: { width: 200, height: 100 },
+        limits: { minScale: 1, maxScale: 3, allowRotation: true },
+        getTransform: () => new TransformState(10, 20, 2, 90),
+        setTransform: next => updates.push(next),
+    })
+    t.after(() => keyboard.detach())
+    for (const key of ['ArrowRight', 'r', '+']) {
+        viewportElement.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }))
+    }
+    assert.deepEqual(updates, [
+        { x: 20, y: 20, scale: 2, rotation: 90 },
+        { x: 10, y: 20, scale: 2, rotation: 105 },
+        { x: 5.5, y: 18.5, scale: 2.1, rotation: 90 },
+    ])
 })

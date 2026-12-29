@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-import { DragHandler, PinchZoomHandler, TransformState, WheelZoomHandler } from '../src/index.js'
+import { DragHandler, KeyboardHandler, PinchZoomHandler, TransformState, WheelZoomHandler } from '../src/index.js'
 
 test('second contact hands drag to pinch, respecting the pivot and maximum scale', t => {
     const { window } = new JSDOM('<main></main>')
@@ -414,3 +414,49 @@ test('detach ignores a new press dispatched synchronously during capture release
     press(3)
     assert.ok(captures.has(3))
 })
+
+for (const Handler of [KeyboardHandler, WheelZoomHandler, PinchZoomHandler]) {
+    for (const reuse of [false, true]) {
+        test(`${Handler.name} discards a gesture on reattach with a ${reuse ? 'reused' : 'new'} context`, t => {
+            const { window } = new JSDOM('<main></main>')
+            const viewport = window.document.querySelector('main')
+            const handler = new Handler()
+            t.after(() => { handler.detach(); window.close() })
+            const updates = []
+            const replacement = {
+                viewportElement: viewport, viewportSize: { width: 200, height: 100 },
+                limits: { minScale: 0.5, maxScale: 4, allowRotation: true },
+                getTransform: () => new TransformState(100, 0, 1, 0),
+                setTransform: value => updates.push(value),
+            }
+            let replace = false
+            const original = {
+                ...replacement,
+                getTransform() {
+                    if (replace) {
+                        original.getTransform = replacement.getTransform
+                        handler.attach(reuse ? original : replacement)
+                    }
+                    return new TransformState()
+                },
+            }
+            handler.attach(original)
+            const touch = (type, x) => viewport.dispatchEvent(Object.assign(new window.Event(type, { cancelable: true }), {
+                touches: [{ clientX: 0, clientY: 0 }, { clientX: x, clientY: 0 }],
+            }))
+            const edit = () => {
+                if (Handler === KeyboardHandler) viewport.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight' }))
+                if (Handler === WheelZoomHandler) viewport.dispatchEvent(new window.WheelEvent('wheel', { deltaY: -10 }))
+                if (Handler === PinchZoomHandler) touch('touchmove', 60)
+            }
+            touch('touchstart', 30)
+            replace = true
+            edit()
+            assert.deepEqual(updates, [])
+            touch('touchstart', 30)
+            edit()
+            assert.equal(updates.length, 1)
+            assert.ok(updates[0].x > 100)
+        })
+    }
+}
