@@ -65,6 +65,65 @@ export function resolveOwnerDocument(explicit, container, source) {
     return doc
 }
 
+/** Capture the decoded borrowed blob image, even after its URL is revoked. */
+async function snapshotBlobImage(element, signal, ownerDocument) {
+    const view = ownerDocument.defaultView
+    const canvas = ownerDocument.createElement('canvas')
+    canvas.width = element.naturalWidth
+    canvas.height = element.naturalHeight
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Canvas 2D context not available')
+    // Capture a synchronous fallback before the caller can reuse the image.
+    context.drawImage(element, 0, 0, canvas.width, canvas.height)
+
+    // Natural dimensions of a responsive image are density-corrected. An
+    // ImageBitmap retains the selected resource's actual decoded pixels.
+    const responsive = element.srcset || element.parentElement?.localName === 'picture'
+    let physicalCanvas
+    if (responsive && typeof view.createImageBitmap === 'function') {
+        let bitmap
+        try { bitmap = await view.createImageBitmap(element) }
+        catch { /* retain the synchronous canvas for unsupported bitmap sources */ }
+        if (bitmap) {
+            try {
+                if (signal?.aborted) throw new view.DOMException('Image loading aborted', 'AbortError')
+                if (bitmap.width !== canvas.width || bitmap.height !== canvas.height) {
+                    const candidate = ownerDocument.createElement('canvas')
+                    candidate.width = bitmap.width
+                    candidate.height = bitmap.height
+                    const candidateContext = candidate.getContext('2d')
+                    if (candidateContext) {
+                        candidateContext.drawImage(bitmap, 0, 0)
+                        physicalCanvas = candidate
+                    }
+                }
+            } catch (error) {
+                if (signal?.aborted) throw error
+                // A native canvas can reject the physical dimensions. Keep
+                // the former density-corrected snapshot in that case.
+            } finally { bitmap.close() }
+        }
+    }
+    const encode = candidate => {
+        if (signal?.aborted) return Promise.reject(new view.DOMException('Image loading aborted', 'AbortError'))
+        return new Promise((resolve, reject) => {
+            candidate.toBlob(blob => {
+                if (blob) resolve(blob)
+                else reject(new Error('Failed to copy decoded image'))
+            })
+        })
+    }
+    if (physicalCanvas) {
+        try { return await encode(physicalCanvas) }
+        catch (error) {
+            if (signal?.aborted) throw error
+            // Preserve the original fallback if full-resolution encoding
+            // is not available in this browser.
+        }
+    }
+    return encode(canvas)
+}
+
 /**
  * Load an image from a File, Blob, URL string, or existing image element.
  *
@@ -125,18 +184,8 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
     // Decoded pixels can outlive a blob URL. Capture them before the caller
     // can reuse the element, then let the ordinary Blob path own its URL.
     if (element && (element.currentSrc || element.src).startsWith('blob:')) {
-        return new Promise((resolve, reject) => {
-            const canvas = ownerDocument.createElement('canvas')
-            canvas.width = element.naturalWidth
-            canvas.height = element.naturalHeight
-            const context = canvas.getContext('2d')
-            if (!context) throw new Error('Canvas 2D context not available')
-            context.drawImage(element, 0, 0, canvas.width, canvas.height)
-            canvas.toBlob(blob => {
-                if (blob) resolve(blob)
-                else reject(new Error('Failed to copy decoded image'))
-            })
-        }).then(blob => loadImage(blob, signal, ownerDocument))
+        return snapshotBlobImage(element, signal, ownerDocument)
+            .then(blob => loadImage(blob, signal, ownerDocument))
     }
 
     return new Promise((resolve, reject) => {

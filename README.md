@@ -108,6 +108,8 @@ The keyboard-focusable crop area is exposed as a named group. Set `locale.viewpo
 
 In rectangular output, a circular crop fits the shorter side and is centered on the canvas. The surrounding area uses `fillColor`.
 
+For a decoded responsive image element (`srcset` or `picture`) using a blob URL, the cropper retains the selected resource’s physical pixels when the owner window can produce the decoded bitmap and encode its full-size canvas. This works even if the caller has already revoked the URL. If those native operations are unavailable, it retains the synchronous density-corrected snapshot instead. The `ready.imageSize` reports the dimensions of the owned image; viewport coordinates remain CSS pixels.
+
 ## Instance APIs
 
 ### `Cropper`

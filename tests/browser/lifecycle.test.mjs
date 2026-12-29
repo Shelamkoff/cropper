@@ -1439,3 +1439,213 @@ testInBrowser('a modal opened by custom shape cleanup restores the original open
             `nested=${nested}, focusElsewhere=${focusElsewhere}`)
     }
 })
+
+
+testInBrowser('decoded responsive Blob sources preserve physical selected pixels and ready dimensions', async page => {
+    const result = await page.evaluate(async () => {
+        const { Cropper } = await import('/src/index.js')
+        const receipts = []
+        for (const realm of ['main', 'frame', 'cross']) for (const kind of ['data', 'blob', 'revoked']) {
+            for (const descriptor of ['1x', '2x', '64w', 'picture-2x']) {
+                const frame = realm !== 'main' ? document.createElement('iframe') : null
+                if (frame) document.body.append(frame)
+                const doc = frame?.contentDocument ?? document
+                const view = doc.defaultView
+                const sourceDocument = realm === 'cross' ? document : doc
+                const canvas = doc.createElement('canvas')
+                canvas.width = 64
+                canvas.height = 48
+                const ctx = canvas.getContext('2d')
+                for (let x = 0; x < canvas.width; x++) {
+                    ctx.fillStyle = x % 2 === 0 ? '#ff0000' : '#0000ff'
+                    ctx.fillRect(x, 0, 1, canvas.height)
+                }
+                const expected = ctx.getImageData(0, 0, 64, 48).data
+                const source = sourceDocument.createElement('img')
+                const url = kind === 'data' ? canvas.toDataURL() : view.URL.createObjectURL(await new Promise(resolve => canvas.toBlob(resolve)))
+                let picture
+                if (descriptor === 'picture-2x') {
+                    picture = sourceDocument.createElement('picture')
+                    const candidate = sourceDocument.createElement('source')
+                    candidate.srcset = `${url} 2x`
+                    picture.append(candidate, source)
+                    sourceDocument.body.append(picture)
+                } else {
+                    if (descriptor === '64w') source.sizes = '32px'
+                    source.srcset = `${url} ${descriptor}`
+                    sourceDocument.body.append(source)
+                }
+                await source.decode()
+                const natural = [source.naturalWidth, source.naturalHeight]
+                if (kind === 'revoked') view.URL.revokeObjectURL(url)
+                const originalBitmap = view.createImageBitmap
+                let sourceBitmaps = 0, sourceBitmapCloses = 0
+                view.createImageBitmap = (input, ...args) => {
+                    const pending = originalBitmap.call(view, input, ...args)
+                    if (input !== source) return pending
+                    sourceBitmaps++
+                    return pending.then(bitmap => {
+                        const close = bitmap.close.bind(bitmap)
+                        bitmap.close = () => { sourceBitmapCloses++; close() }
+                        return bitmap
+                    })
+                }
+                const cropper = new Cropper({ source, container: doc.body, viewportSize: { width: 64, height: 48 },
+                    shape: { type: 'free' }, interactions: [], output: { width: 64, height: 48, format: 'image/png' } })
+                try {
+                    const ready = new Promise((resolve, reject) => {
+                        cropper.once('ready', resolve)
+                        cropper.once('error', ({ error }) => reject(error))
+                    })
+                    // The initial decoded resource must survive immediate host reuse.
+                    ctx.fillStyle = '#00ff00'
+                    ctx.fillRect(0, 0, 64, 48)
+                    picture?.querySelector('source').remove()
+                    source.removeAttribute('srcset')
+                    source.removeAttribute('sizes')
+                    source.src = canvas.toDataURL()
+                    const [{ imageSize }] = await Promise.all([ready, source.decode()])
+                    const preview = cropper.element.querySelector('img')
+                    const bitmap = await view.createImageBitmap(await cropper.crop())
+                    let differences = 0
+                    try {
+                        ctx.drawImage(bitmap, 0, 0)
+                        const actual = ctx.getImageData(0, 0, 64, 48).data
+                        for (let i = 0; i < actual.length; i++) if (actual[i] !== expected[i]) differences++
+                    } finally { bitmap.close() }
+                    receipts.push({ realm, kind, descriptor, natural, imageSize,
+                        preview: [preview.naturalWidth, preview.naturalHeight], differences, sourceBitmaps, sourceBitmapCloses })
+                } finally {
+                    cropper.destroy()
+                    view.createImageBitmap = originalBitmap
+                    source.remove()
+                    picture?.remove()
+                    if (kind === 'blob') view.URL.revokeObjectURL(url)
+                    frame?.remove()
+                }
+            }
+        }
+        return receipts
+    })
+    assert.equal(result.length, 36)
+    for (const receipt of result) {
+        assert.deepEqual(receipt.natural, receipt.descriptor === '1x' ? [64, 48] : [32, 24])
+        assert.deepEqual(receipt.imageSize, { width: 64, height: 48 }, JSON.stringify(receipt))
+        assert.deepEqual(receipt.preview, [64, 48], JSON.stringify(receipt))
+        assert.equal(receipt.differences, 0, JSON.stringify(receipt))
+        assert.equal(receipt.sourceBitmaps, receipt.kind === 'data' ? 0 : 1, JSON.stringify(receipt))
+        assert.equal(receipt.sourceBitmapCloses, receipt.sourceBitmaps, JSON.stringify(receipt))
+    }
+})
+
+testInBrowser('aborting responsive Blob initialization closes a late owner-realm bitmap without encoding', async page => {
+    const result = await page.evaluate(async () => {
+        const { Cropper } = await import('/src/index.js')
+        const frame = document.createElement('iframe')
+        document.body.append(frame)
+        const doc = frame.contentDocument
+        const view = frame.contentWindow
+        const canvas = doc.createElement('canvas')
+        canvas.width = 64; canvas.height = 48
+        const source = doc.createElement('img')
+        const url = view.URL.createObjectURL(await new Promise(resolve => canvas.toBlob(resolve)))
+        source.srcset = `${url} 2x`
+        doc.body.append(source)
+        await source.decode()
+        view.URL.revokeObjectURL(url)
+        const originalBitmap = view.createImageBitmap.bind(view)
+        const originalUrl = view.URL.createObjectURL.bind(view.URL)
+        const acquired = Promise.withResolvers(), release = Promise.withResolvers(), disposed = Promise.withResolvers()
+        let requested = 0, closed = 0, encoded = 0, urls = 0, readyEvents = 0, errorEvents = 0, correctRealm = false
+        view.createImageBitmap = image => {
+            requested++
+            correctRealm = image === source && image instanceof view.HTMLImageElement
+            return originalBitmap(image).then(bitmap => {
+                const close = bitmap.close.bind(bitmap)
+                bitmap.close = () => { closed++; close(); disposed.resolve() }
+                acquired.resolve()
+                return release.promise.then(() => bitmap)
+            })
+        }
+        view.URL.createObjectURL = blob => { urls++; return originalUrl(blob) }
+        const originalToBlob = view.HTMLCanvasElement.prototype.toBlob
+        view.HTMLCanvasElement.prototype.toBlob = function (...args) {
+            encoded++
+            return originalToBlob.apply(this, args)
+        }
+        const cropper = new Cropper({ source, container: doc.body, interactions: [] })
+        cropper.on('ready', () => readyEvents++)
+        cropper.on('error', () => errorEvents++)
+        try {
+            if (requested) await acquired.promise
+            cropper.destroy()
+            release.resolve()
+            if (requested) await disposed.promise
+            await Promise.resolve()
+            return { requested, closed, encoded, urls, readyEvents, errorEvents, correctRealm, ready: cropper.ready, element: cropper.element }
+        } finally {
+            release.resolve()
+            cropper.destroy()
+            frame.remove()
+        }
+    })
+    assert.deepEqual(result, { requested: 1, closed: 1, encoded: 0, urls: 0, readyEvents: 0, errorEvents: 0, correctRealm: true, ready: false, element: null })
+})
+
+testInBrowser('responsive Blob snapshot falls back to original decoded pixels when bitmap support is unavailable', async page => {
+    const result = await page.evaluate(async () => {
+        const { Cropper } = await import('/src/index.js')
+        const receipts = []
+        for (const mode of ['missing', 'reject', 'throw', 'encode']) {
+            const frame = document.createElement('iframe')
+            document.body.append(frame)
+            const doc = frame.contentDocument
+            const view = doc.defaultView
+            const nativeBitmap = view.createImageBitmap.bind(view)
+            const canvas = doc.createElement('canvas')
+            canvas.width = 64; canvas.height = 48
+            const ctx = canvas.getContext('2d')
+            ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 64, 48)
+            const source = doc.createElement('img')
+            const url = view.URL.createObjectURL(await new Promise(resolve => canvas.toBlob(resolve)))
+            source.srcset = `${url} 2x`
+            doc.body.append(source)
+            await source.decode()
+            view.URL.revokeObjectURL(url)
+            if (mode === 'encode') {
+                const originalToBlob = view.HTMLCanvasElement.prototype.toBlob
+                let failed = false
+                view.HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+                    if (!failed && this.width === 64 && this.height === 48) {
+                        failed = true
+                        queueMicrotask(() => callback(null))
+                        return
+                    }
+                    return originalToBlob.call(this, callback, ...args)
+                }
+            } else {
+                view.createImageBitmap = mode === 'missing' ? undefined : mode === 'reject'
+                    ? () => Promise.reject(new Error('Bitmap unsupported'))
+                    : () => { throw new Error('Bitmap unsupported') }
+            }
+            const cropper = new Cropper({ source, container: doc.body, viewportSize: { width: 64, height: 48 },
+                shape: { type: 'free' }, output: { width: 64, height: 48, format: 'image/png' }, interactions: [] })
+            try {
+                const ready = new Promise((resolve, reject) => {
+                    cropper.once('ready', resolve)
+                    cropper.once('error', ({ error }) => reject(error))
+                })
+                ctx.fillStyle = '#0000ff'; ctx.fillRect(0, 0, 64, 48)
+                source.removeAttribute('srcset'); source.src = canvas.toDataURL()
+                const [{ imageSize }] = await Promise.all([ready, source.decode()])
+                const bitmap = await nativeBitmap(await cropper.crop())
+                try {
+                    ctx.drawImage(bitmap, 0, 0)
+                    receipts.push({ mode, imageSize, pixel: [...ctx.getImageData(10, 10, 1, 1).data] })
+                } finally { bitmap.close() }
+            } finally { cropper.destroy(); frame.remove() }
+        }
+        return receipts
+    })
+    assert.deepEqual(result, ['missing', 'reject', 'throw', 'encode'].map(mode => ({ mode, imageSize: { width: 32, height: 24 }, pixel: [255, 0, 0, 255] })))
+})
