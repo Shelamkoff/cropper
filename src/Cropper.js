@@ -452,16 +452,22 @@ export class Cropper {
 
         if (!this.#shape) throw new Error('Cropper is destroyed')
         const transform = this.#state
+        const image = this.#image
+        const viewportSize = this.#viewportSize
         let blob
         try {
-            const clipRegion = this.#shape.getClipRegion(this.#viewportSize)
+            // The custom clip callback can synchronously mount or resize the
+            // cropper. Keep its input size, fitted scale and transform from
+            // the same invocation, without rolling back the newer preview.
             const fitScale = this.#viewport?.fitScale ?? calcFitScale(
-                { width: this.#image.naturalWidth, height: this.#image.naturalHeight },
-                this.#viewportSize,
+                { width: image.naturalWidth, height: image.naturalHeight },
+                viewportSize,
             )
+            const clipRegion = this.#shape.getClipRegion(viewportSize)
+            this.#assertAlive()
 
             blob = await this.#renderer.render({
-                image: this.#image,
+                image,
                 transform,
                 clipRegion,
                 fitScale,

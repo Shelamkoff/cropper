@@ -2738,3 +2738,204 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
         }
     }, { hasTouch: true })
 }
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`custom clip callbacks keep the crop invocation frame across a responsive remount (${modulePath})`, async page => {
+        const samplePoints = [[25, 20], [10, 90], [25, 70], [25, 90], [150, 70], [150, 90],
+            [25, 110], [150, 110], [25, 130], [150, 130], [25, 180]]
+        const cases = await page.evaluate(async ({ modulePath, samplePoints }) => {
+            const { Cropper } = await import(modulePath)
+            const css = document.head.appendChild(document.createElement('style'))
+            css.textContent = '.clip-frame-host > .oe-cropper-viewport { max-width: 100%; }'
+            const source = document.createElement('canvas')
+            source.width = 400; source.height = 200
+            const paint = source.getContext('2d')
+            for (const [color, x, y] of [['#f00', 0, 0], ['#0f0', 200, 0], ['#00f', 0, 100], ['#ff0', 200, 100]]) {
+                paint.fillStyle = color; paint.fillRect(x, y, 200, 100)
+            }
+            const receipts = []
+            for (const [initial, destination, action] of [
+                [200, 100, 'remount'], [100, 200, 'remount'], [200, 200, 'remount'],
+                [200, 100, 'nested'], [200, 200, 'transform'],
+            ]) {
+                const hosts = [initial, destination].map(width => {
+                    const host = document.createElement('div')
+                    host.className = 'clip-frame-host'
+                    host.style.width = width + 'px'
+                    document.body.append(host)
+                    return host
+                })
+                let cropper, interact = false, nested, mask, receipt, destroys = 0
+                const clips = [], updates = [], errors = [], events = new Map()
+                const shapeStrategy = {
+                    renderMask(_size, ownerDocument) { mask = ownerDocument.createElement('div'); return mask },
+                    update(size) { updates.push({ ...size }) },
+                    getClipRegion(size) {
+                        clips.push({ ...size })
+                        const region = { type: 'rect', cx: size.width / 2, cy: size.height / 2,
+                            rx: size.width / 2, ry: size.height / 2 }
+                        // A host can synchronously perform another public action
+                        // while resolving a valid region for the supplied size.
+                        if (interact) {
+                            interact = false
+                            if (action === 'transform') cropper.setTransform({ x: 20 })
+                            else cropper.mount(hosts[1])
+                            if (action === 'nested') nested = cropper.crop()
+                        }
+                        return region
+                    },
+                    destroy() { destroys++; mask?.remove() },
+                }
+                cropper = new Cropper({ source: source.toDataURL(), container: hosts[0], viewportSize: 200,
+                    shapeStrategy, interactions: [], output: { width: 200, height: 200, format: 'image/png' } })
+                cropper.on('crop', ({ blob, transform }) => events.set(blob, transform))
+                cropper.on('error', ({ error }) => errors.push(error.message))
+                const geometry = () => ({
+                    transform: cropper.getTransform(),
+                    size: [cropper.element.clientWidth, cropper.element.clientHeight],
+                    image: [parseFloat(cropper.element.querySelector('img').style.width),
+                        parseFloat(cropper.element.querySelector('img').style.height)],
+                })
+                const read = async blob => {
+                    const bitmap = await createImageBitmap(blob)
+                    const canvas = document.createElement('canvas')
+                    canvas.width = bitmap.width; canvas.height = bitmap.height
+                    const ctx = canvas.getContext('2d')
+                    ctx.drawImage(bitmap, 0, 0); bitmap.close()
+                    return { pixels: samplePoints.map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]),
+                        transform: events.get(blob) }
+                }
+                try {
+                    await new Promise((resolve, reject) => {
+                        cropper.once('ready', resolve)
+                        cropper.once('error', ({ error }) => reject(error))
+                    })
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+                    const oldGeometry = geometry()
+                    const before = await read(await cropper.crop())
+                    interact = true
+                    const pending = cropper.crop()
+                    const nextGeometry = geometry()
+                    const during = await read(await pending)
+                    const nestedOutput = nested ? await read(await nested) : null
+                    const after = await read(await cropper.crop())
+                    receipt = { action, initial, destination, oldGeometry, nextGeometry, before, during, after,
+                        nestedOutput, clips, updates, errors, count: events.size,
+                        mounted: cropper.element.parentNode === hosts[action === 'transform' ? 0 : 1] }
+                } finally {
+                    cropper.destroy(); cropper.destroy()
+                    hosts.forEach(host => host.remove())
+                }
+                receipts.push({ ...receipt, destroys })
+            }
+            css.remove()
+            return receipts
+        }, { modulePath, samplePoints })
+        const expectedGeometry = (width, x = 0) => {
+            const fit = width / 400
+            return { transform: { x, y: (200 - 200 * fit) / 2, scale: 1, rotation: 0 },
+                size: [width, 200], image: [400 * fit, 200 * fit] }
+        }
+        // Independent source-quadrant oracle in the public viewport coordinates.
+        const expectedCrop = geometry => {
+            const [width, height] = geometry.size
+            const fit = Math.min(width / 400, height / 200)
+            const { x, y } = geometry.transform
+            const pixels = samplePoints.map(([px, py]) => {
+                const sx = ((px + .5) * width / 200 - x) / fit
+                const sy = ((py + .5) * height / 200 - y) / fit
+                if (sx < 0 || sx >= 400 || sy < 0 || sy >= 200) return [0, 0, 0, 255]
+                if (sy < 100) return sx < 200 ? [255, 0, 0, 255] : [0, 255, 0, 255]
+                return sx < 200 ? [0, 0, 255, 255] : [255, 255, 0, 255]
+            })
+            return { pixels, transform: geometry.transform }
+        }
+        assert.equal(cases.length, 5)
+        for (const item of cases) {
+            const { initial, destination, action } = item
+            const label = `${initial}/${destination}/${action}`
+            const old = expectedGeometry(initial)
+            const next = expectedGeometry(destination, action === 'transform' ? 20 : 0)
+            assert.deepEqual(item.oldGeometry, old, label + ': starting preview')
+            assert.deepEqual(item.nextGeometry, next, label + ': latest preview in the same turn')
+            assert.deepEqual(item.before, expectedCrop(old), label + ': ordinary crop')
+            assert.deepEqual(item.during, expectedCrop(old), label + ': invocation frame and event metadata')
+            assert.deepEqual(item.after, expectedCrop(next), label + ': subsequent crop')
+            assert.deepEqual(item.nestedOutput, action === 'nested' ? expectedCrop(next) : null, label + ': nested crop')
+            const startSize = { width: initial, height: 200 }, endSize = { width: destination, height: 200 }
+            assert.deepEqual(item.clips, action === 'nested' ? [startSize, startSize, endSize, endSize]
+                : [startSize, startSize, endSize], label + ': captured region sizes')
+            assert.deepEqual(item.updates, [...(initial === 200 ? [] : [startSize]),
+                ...(destination === initial ? [] : [endSize])], label + ': actual layout updates')
+            assert.equal(item.count, action === 'nested' ? 4 : 3)
+            assert.deepEqual(item.errors, [])
+            assert.equal(item.mounted, true)
+            assert.equal(item.destroys, 1)
+        }
+    })
+
+    testInBrowser(`clip callback failure or destruction keeps crop settlement and ownership coherent (${modulePath})`, async page => {
+        const cases = await page.evaluate(async modulePath => {
+            const { Cropper } = await import(modulePath)
+            const source = document.createElement('canvas')
+            source.width = source.height = 16
+            source.getContext('2d').fillRect(0, 0, 16, 16)
+            const original = HTMLCanvasElement.prototype.toBlob
+            let encodes = 0
+            HTMLCanvasElement.prototype.toBlob = function (...args) { encodes++; return original.apply(this, args) }
+            const receipts = []
+            try {
+                for (const action of ['throw', 'destroy', 'destroyAndThrow']) {
+                    const host = document.body.appendChild(document.createElement('div'))
+                    const sentinel = new Error('custom clip failure')
+                    let cropper, failure = true, destroys = 0, cropEvents = 0, mask
+                    const errors = []
+                    const shapeStrategy = {
+                        renderMask(_size, doc) { mask = doc.createElement('div'); return mask },
+                        update() {},
+                        getClipRegion({ width, height }) {
+                            if (failure) {
+                                if (action !== 'throw') cropper.destroy()
+                                if (action !== 'destroy') throw sentinel
+                            }
+                            return { type: 'rect', cx: width / 2, cy: height / 2, rx: width / 2, ry: height / 2 }
+                        },
+                        destroy() { destroys++; mask?.remove() },
+                    }
+                    cropper = new Cropper({ source: source.toDataURL(), container: host, viewportSize: 16,
+                        shapeStrategy, interactions: [], output: { width: 16, format: 'image/png' } })
+                    cropper.on('crop', () => cropEvents++)
+                    cropper.on('error', ({ error }) => errors.push(error))
+                    try {
+                        await new Promise((resolve, reject) => {
+                            cropper.once('ready', resolve); cropper.once('error', ({ error }) => reject(error))
+                        })
+                        const before = encodes
+                        let rejection
+                        try { await cropper.crop() } catch (error) { rejection = error }
+                        const failed = { rejected: rejection instanceof Error, sameError: rejection === sentinel,
+                            events: errors.map(error => error === sentinel), cropEvents, encodes: encodes - before,
+                            alive: cropper.ready, mounted: !!host.querySelector('.oe-cropper-viewport') }
+                        let retry = null
+                        failure = false
+                        if (action === 'throw') {
+                            const blob = await cropper.crop()
+                            retry = { type: blob.type, encodes: encodes - before, cropEvents }
+                        }
+                        cropper.destroy(); cropper.destroy()
+                        receipts.push({ action, failed, retry, destroys, remaining: host.children.length })
+                    } finally { cropper.destroy(); host.remove() }
+                }
+            } finally { HTMLCanvasElement.prototype.toBlob = original }
+            return receipts
+        }, modulePath)
+        assert.deepEqual(cases, [
+            { action: 'throw', failed: { rejected: true, sameError: true, events: [true], cropEvents: 0, encodes: 0,
+                alive: true, mounted: true }, retry: { type: 'image/png', encodes: 1, cropEvents: 1 }, destroys: 1, remaining: 0 },
+            { action: 'destroy', failed: { rejected: true, sameError: false, events: [], cropEvents: 0, encodes: 0,
+                alive: false, mounted: false }, retry: null, destroys: 1, remaining: 0 },
+            { action: 'destroyAndThrow', failed: { rejected: true, sameError: true, events: [], cropEvents: 0, encodes: 0,
+                alive: false, mounted: false }, retry: null, destroys: 1, remaining: 0 },
+        ])
+    })
+}
