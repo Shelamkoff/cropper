@@ -460,3 +460,59 @@ for (const Handler of [KeyboardHandler, WheelZoomHandler, PinchZoomHandler]) {
         })
     }
 }
+
+test('drag leaves custom native and ARIA controls in the viewport in charge of their presses', t => {
+    const { window } = new JSDOM('<main><div id="mask"></div></main>')
+    const viewport = window.document.querySelector('main')
+    const mask = viewport.querySelector('#mask')
+    const controls = [
+        '<button><span>Action</span></button>',
+        '<input type="text">', '<input type="range">', '<textarea></textarea>',
+        '<select><option>Choice</option></select>', '<label><span>Label</span></label>',
+        '<a href="#target"><span>Link</span></a>', '<summary>More</summary>',
+        '<div contenteditable="true"><span>Text</span></div>',
+        '<div role="button"><span>Custom</span></div>',
+        '<div role="slider"><span>Thumb</span></div>',
+        '<div role="textbox"><span>Value</span></div>',
+    ]
+    const captures = new Set(), changes = []
+    let transform = { x: 0, y: 0, scale: 1, rotation: 0 }
+    viewport.getBoundingClientRect = () => new window.DOMRect(0, 0, 200, 200)
+    viewport.setPointerCapture = id => captures.add(id)
+    viewport.hasPointerCapture = id => captures.has(id)
+    viewport.releasePointerCapture = id => captures.delete(id)
+    const drag = new DragHandler()
+    drag.attach({
+        viewportElement: viewport, viewportSize: { width: 200, height: 200 },
+        getTransform: () => transform, setTransform: value => { transform = value; changes.push(value) },
+    })
+    t.after(() => { drag.detach(); window.close() })
+    const send = (target, type, id, x) => {
+        const event = new window.Event(type, { bubbles: true, composed: true, cancelable: true })
+        Object.assign(event, { pointerType: 'mouse', pointerId: id, isPrimary: true,
+            button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 10 })
+        target.dispatchEvent(event)
+        return event.defaultPrevented
+    }
+    for (const shadow of [false, true]) {
+        const host = mask.appendChild(window.document.createElement('div'))
+        const parent = shadow ? host.attachShadow({ mode: 'open' }) : host
+        for (const html of controls) {
+            parent.innerHTML = html
+            const target = parent.querySelector('span') ?? parent.firstElementChild
+            assert.equal(send(target, 'pointerdown', 1, 10), false, html + ' / ' + shadow)
+            send(target, 'pointermove', 1, 70)
+            send(target, 'pointerup', 1, 70)
+            assert.equal(captures.size, 0)
+            assert.deepEqual(changes, [])
+        }
+        host.remove()
+    }
+    const decorative = mask.appendChild(window.document.createElement('span'))
+    assert.equal(send(decorative, 'pointerdown', 2, 10), true)
+    assert.equal(captures.has(2), true)
+    send(decorative, 'pointermove', 2, 40)
+    send(decorative, 'pointerup', 2, 40)
+    assert.deepEqual(changes, [{ x: 30, y: 0, scale: 1, rotation: 0 }])
+    assert.equal(captures.size, 0)
+})

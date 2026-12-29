@@ -1,5 +1,15 @@
 import { viewportCoordinates } from './coordinates.js'
 
+const POINTER_CONTROL = [
+    'button', 'input', 'textarea', 'select', 'option', 'label', 'a[href]', 'summary',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[role="button"]', '[role="link"]', '[role="checkbox"]', '[role="radio"]',
+    '[role="switch"]', '[role="textbox"]', '[role="searchbox"]', '[role="slider"]',
+    '[role="spinbutton"]', '[role="combobox"]', '[role="listbox"]', '[role="option"]',
+    '[role="tab"]', '[role="menuitem"]', '[role="menuitemcheckbox"]', '[role="menuitemradio"]',
+    '[role="scrollbar"]',
+].join(', ')
+
 /** @param {HTMLElement} element @param {number} pointerId */
 function releaseCapture(element, pointerId) {
     try {
@@ -76,14 +86,22 @@ export class DragHandler {
             return
         }
         if (e.defaultPrevented || this.#drag) return
+        const ctx = this.#ctx
+        // Custom masks can contain native and ARIA controls. Do not steal
+        // their initial press, including a control in an open shadow root.
+        for (const node of e.composedPath()) {
+            if (node === ctx.viewportElement) break
+            if (node.matches?.(POINTER_CONTROL)) return
+        }
+        if (!this.enabled || this.#ctx !== ctx || e.defaultPrevented || this.#drag) return
         const drag = {
-            element: this.#ctx.viewportElement,
+            element: ctx.viewportElement,
             pointerId: e.pointerId,
             // Some synthetic pointer streams do not supply a button mask.
             trackButtons: e.pointerType === 'mouse' && (e.buttons & 1) !== 0,
         }
         this.#drag = drag
-        const point = viewportCoordinates(this.#ctx)(e)
+        const point = viewportCoordinates(ctx)(e)
         if (this.#drag !== drag) return
         this.#lastX = point.x
         this.#lastY = point.y

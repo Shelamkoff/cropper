@@ -2218,3 +2218,116 @@ for (const mode of ['positive', 'ordinary', 'constrained']) {
         } finally { await page.evaluate(() => window.tabDialog.destroy()) }
     })
 }
+
+for (const mode of ['inline', 'dialog']) for (const shadow of [false, true]) {
+    testInBrowser(`custom mask controls retain native pointer input without panning (${mode}, shadow=${shadow})`, async page => {
+        for (const drag of [false, true]) for (const kind of ['button', 'text', 'range']) {
+            await page.evaluate(async ({ mode, shadow, drag, kind }) => {
+                const { Cropper, CropperDialog } = await import('/src/index.js')
+                const image = document.createElement('canvas')
+                image.width = 120; image.height = 80
+                const ctx = image.getContext('2d')
+                ctx.fillStyle = '#135f92'; ctx.fillRect(0, 0, 120, 80)
+                ctx.fillStyle = '#cb482d'; ctx.fillRect(0, 0, 60, 40)
+                const container = document.body.appendChild(document.createElement('div'))
+                let control, mask
+                const events = []
+                const shapeStrategy = {
+                    renderMask(_size, doc) {
+                        mask = doc.createElement('div')
+                        mask.style.cssText = 'position:absolute;inset:0;pointer-events:none'
+                        const wrapper = mask.appendChild(doc.createElement('div'))
+                        wrapper.style.cssText = 'position:absolute;top:20px;left:20px;pointer-events:auto'
+                        const root = shadow ? wrapper.attachShadow({ mode: 'open' }) : wrapper
+                        control = doc.createElement(kind === 'button' ? 'button' : 'input')
+                        control.id = 'custom-pointer-control'
+                        control.style.cssText = 'width:140px;height:32px;pointer-events:auto'
+                        if (kind === 'button') { control.type = 'button'; control.textContent = 'Custom action' }
+                        else {
+                            control.type = kind === 'text' ? 'text' : 'range'
+                            if (kind === 'range') { control.min = '0'; control.max = '100'; control.value = '20' }
+                            else control.value = 'alpha beta'
+                        }
+                        root.append(control)
+                        for (const type of ['pointerdown', 'click', 'input']) {
+                            control.addEventListener(type, event => events.push([type, event.isTrusted]))
+                        }
+                        return mask
+                    },
+                    getClipRegion({ width, height }) {
+                        return { type: 'rect', cx: width / 2, cy: height / 2, rx: width / 2, ry: height / 2 }
+                    },
+                    update() {}, destroy() { mask?.remove() },
+                }
+                const options = { shapeStrategy, viewportSize: { width: 320, height: 240 },
+                    ...(!drag ? { interactions: ['wheel', 'pinch', 'keyboard'] } : {}) }
+                let instance
+                if (mode === 'inline') {
+                    instance = new Cropper({ source: image.toDataURL(), container, ...options })
+                    await new Promise((resolve, reject) => {
+                        if (instance.ready) resolve()
+                        else { instance.once('ready', resolve); instance.once('error', ({ error }) => reject(error)) }
+                    })
+                } else {
+                    instance = new CropperDialog(image.toDataURL(), { ...options, toolbar: false }).open(container)
+                }
+                window.pointerFixture = { instance, container, control: () => control, events }
+            }, { mode, shadow, drag, kind })
+            const label = JSON.stringify({ mode, shadow, drag, kind })
+            try {
+                await page.waitForFunction(() => window.pointerFixture.control()?.isConnected)
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+                const control = page.locator('#custom-pointer-control')
+                const viewport = page.locator('.oe-cropper-viewport')
+                const read = () => page.evaluate(() => {
+                    const { instance, control, events } = window.pointerFixture
+                    const element = control()
+                    const img = document.querySelector('.oe-cropper-viewport img')
+                    const matrix = new DOMMatrix(getComputedStyle(img).transform)
+                    return { focused: element.getRootNode().activeElement === element,
+                        value: element.value, events: [...events], x: matrix.e, y: matrix.f,
+                        width: parseFloat(img.style.width), angle: Math.atan2(matrix.b, matrix.a) }
+                })
+                const before = await read()
+                const box = await control.boundingBox()
+                if (kind === 'range') {
+                    await page.mouse.move(box.x + box.width * .2, box.y + box.height / 2)
+                    await page.mouse.down()
+                    await page.mouse.move(box.x + box.width * .85, box.y + box.height / 2, { steps: 5 })
+                    await page.mouse.up()
+                } else await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+                const after = await read()
+                assert.equal(after.focused, true, label)
+                assert.ok(after.events.some(([type]) => type === 'click') && after.events.every(([, trusted]) => trusted), label)
+                assert.deepEqual([after.x, after.y, after.width, after.angle],
+                    [before.x, before.y, before.width, before.angle], label)
+                if (kind === 'range') {
+                    assert.ok(Number(after.value) > 20 && after.events.some(([type]) => type === 'input'), label)
+                    await page.keyboard.press('ArrowRight')
+                    assert.equal(Number((await read()).value), Number(after.value) + 1, label)
+                } else if (kind === 'text') {
+                    await page.keyboard.press('Control+a')
+                    await page.keyboard.type('edited')
+                    assert.equal((await read()).value, 'edited', label)
+                }
+                const keyboard = await read()
+                assert.deepEqual([keyboard.x, keyboard.y, keyboard.width, keyboard.angle],
+                    [before.x, before.y, before.width, before.angle], label)
+                const bounds = await viewport.boundingBox()
+                await page.mouse.move(bounds.x + bounds.width * .6, bounds.y + bounds.height * .8)
+                await page.mouse.down()
+                await page.mouse.move(bounds.x + bounds.width * .6 + 30, bounds.y + bounds.height * .8, { steps: 4 })
+                await page.mouse.up()
+                const panned = await read()
+                assert.ok(Math.abs(panned.x - before.x - (drag ? 30 : 0)) < .1, label + ': background pan')
+                assert.deepEqual([panned.y, panned.width, panned.angle], [before.y, before.width, before.angle], label)
+            } finally {
+                await page.evaluate(() => {
+                    window.pointerFixture.instance.destroy()
+                    window.pointerFixture.container.remove()
+                })
+                assert.equal(await page.locator('.oe-cropper-viewport').count(), 0, label)
+            }
+        }
+    })
+}
