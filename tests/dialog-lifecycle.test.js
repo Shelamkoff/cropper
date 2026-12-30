@@ -1264,3 +1264,61 @@ test('a delegating positive scope with only an unsupported implicit scroll stop 
     assert.equal(attempts, 2); assert.equal(scroller.hasAttribute('tabindex'), false)
     dialog.cancel(); assert.equal(await dialog.result, null); assert.equal(doc.activeElement, opener)
 })
+
+test('dialog title ownership checks destination IDs without rewriting external labels', async t => {
+    const doc = page(t)
+    for (const mode of ['main', 'open', 'closed']) {
+        for (const profile of ['host', 'blank', 'custom', 'unchanged']) {
+            const wrapper = doc.body.appendChild(doc.createElement('div'))
+            const tree = mode === 'main' ? doc : wrapper.attachShadow({ mode })
+            const host = (mode === 'main' ? wrapper : tree).appendChild(doc.createElement('main'))
+            const dialog = new CropperDialog('unused.png', { ownerDocument: doc, toolbar: false,
+                title: profile === 'blank' ? '' : 'Owned title', locale: { title: 'Localized title' } })
+            const panel = dialog.element.querySelector('[role=dialog]')
+            const title = panel.querySelector('.oe-cropper-title')
+            const before = panel.id
+            const beforeTitle = title?.id
+            const extra = host.appendChild(doc.createElement('span')); extra.id = 'additional-' + mode + '-' + profile
+            extra.textContent = 'Additional heading'
+            if (profile === 'custom') {
+                panel.setAttribute('aria-label', 'Explicit alternative')
+                panel.setAttribute('aria-labelledby', beforeTitle + ' ' + extra.id)
+            }
+            const author = host.appendChild(doc.createElement('div'))
+            const authorTitle = host.appendChild(doc.createElement('h2'))
+            if (profile !== 'unchanged') {
+                author.id = before
+                if (beforeTitle) authorTitle.id = beforeTitle
+            }
+            authorTitle.textContent = 'External heading'
+            try {
+                dialog.open(host)
+                if (profile === 'unchanged') assert.equal(panel.id, before)
+                else {
+                    assert.notEqual(panel.id, before)
+                    assert.equal(tree.getElementById(before), author)
+                    if (title) {
+                        assert.notEqual(title.id, beforeTitle)
+                        assert.equal(tree.getElementById(beforeTitle), authorTitle)
+                    }
+                }
+                if (title) {
+                    assert.equal(tree.getElementById(title.id), title)
+                    const expected = profile === 'custom' ? title.id + ' ' + extra.id : title.id
+                    assert.equal(panel.getAttribute('aria-labelledby'), expected)
+                    if (profile === 'custom') assert.equal(panel.getAttribute('aria-label'), 'Explicit alternative')
+                } else {
+                    assert.equal(panel.getAttribute('aria-labelledby'), null)
+                    assert.equal(panel.getAttribute('aria-label'), 'Localized title')
+                }
+                const committed = panel.id
+                dialog.open(host)
+                assert.equal(panel.id, committed)
+                dialog.cancel()
+                assert.equal(await dialog.result, null)
+                dialog.open(host)
+                assert.equal(panel.id, committed)
+            } finally { dialog.destroy(); wrapper.remove() }
+        }
+    }
+})

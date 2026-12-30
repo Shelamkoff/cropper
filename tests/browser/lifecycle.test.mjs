@@ -4600,3 +4600,100 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         } finally { await session.detach() }
     }, { hasTouch: true })
 }
+
+
+for (const scope of ['main', 'open', 'closed']) {
+    testInBrowser(`dialog accessible names belong to their own title IDs (${scope})`, async page => {
+        await page.setViewportSize({ width: 900, height: 650 })
+        const cdp = await page.context().newCDPSession(page)
+        try {
+            for (const profile of ['host-source', 'host-dist', 'blank', 'custom', 'independent-forced', 'detached', 'unchanged']) {
+                await page.reload()
+                const result = await page.evaluate(async ({ scope, profile }) => {
+                    const [source, distribution, css] = await Promise.all([
+                        import('/src/index.js'), import('/dist/src/index.js'), fetch('/styles/cropper.css').then(response => response.text()),
+                    ])
+                    document.querySelector('#result').style.display = 'none'
+                    const wrapper = document.body.appendChild(document.createElement('main'))
+                    const tree = scope === 'main' ? wrapper : wrapper.attachShadow({ mode: scope })
+                    const style = tree.appendChild(document.createElement('style')); style.textContent = css
+                    const lookup = id => tree.getElementById?.(id) ?? document.getElementById(id)
+                    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 100
+                    const independent = ['independent-forced', 'detached'].includes(profile)
+                    const hosts = independent ? [document.createElement('div'), document.createElement('div')] : [document.createElement('div')]
+                    if (profile !== 'detached') tree.append(...hosts)
+                    const originalRandom = crypto.getRandomValues
+                    let entropyCalls = 0
+                    if (profile === 'independent-forced') crypto.getRandomValues = array => { entropyCalls++; return array.fill(12345) }
+                    const dialogs = [], before = [], authors = [], expected = []
+                    try {
+                        for (const [index, pkg] of (independent ? [source, distribution] : [profile === 'host-dist' || profile === 'custom' ? distribution : source]).entries()) {
+                            const name = `Own title ${index}`
+                            const dialog = new pkg.CropperDialog(canvas.toDataURL(), { title: profile === 'blank' ? '' : name, locale: { title: 'Localized title' }, toolbar: false })
+                            dialogs.push(dialog)
+                            const panel = dialog.element.querySelector('[role=dialog]'), title = panel.querySelector('.oe-cropper-title')
+                            before.push({ id: panel.id, title: title?.id ?? null })
+                            if (['host-source', 'host-dist', 'blank', 'custom'].includes(profile)) {
+                                const author = hosts[index].appendChild(document.createElement('span')); author.id = panel.id; author.textContent = 'Host element'
+                                authors.push([author, author.id])
+                                if (title) {
+                                    const heading = hosts[index].appendChild(document.createElement('h2')); heading.id = title.id; heading.textContent = 'External heading'
+                                    authors.push([heading, heading.id])
+                                }
+                            }
+                            if (profile === 'custom') {
+                                const heading = hosts[index].appendChild(document.createElement('h2'))
+                                heading.id = 'custom-external-name'; heading.textContent = 'Extra heading'
+                                panel.setAttribute('aria-labelledby', title.id + ' ' + heading.id)
+                                panel.setAttribute('aria-label', 'Explicit alternative')
+                            }
+                            expected.push(profile === 'blank' ? 'Localized title' : profile === 'custom' ? name + ' Extra heading' : name)
+                            dialog.open(hosts[index])
+                        }
+                    } finally { if (profile === 'independent-forced') crypto.getRandomValues = originalRandom }
+                    const idsBeforeMount = dialogs.map(dialog => dialog.element.querySelector('[role=dialog]').id)
+                    if (profile === 'detached') tree.append(...hosts)
+                    const read = () => dialogs.map((dialog, index) => {
+                        const panel = dialog.element.querySelector('[role=dialog]'), title = panel.querySelector('.oe-cropper-title')
+                        const refs = panel.getAttribute('aria-labelledby')?.split(/\s+/) ?? []
+                        const owned = title ? lookup(title.id) === title && refs.includes(title.id) : refs.length === 0
+                        return { id: panel.id, title: title?.id ?? null, owned, localPanel: lookup(panel.id) === panel,
+                            label: panel.getAttribute('aria-label'), refs, connected: panel.isConnected, state: dialog.state }
+                    })
+                    window.dialogIdFixture = { dialogs, hosts, wrapper, read, authors, lookup }
+                    return { before, idsBeforeMount, results: read(), expected, entropyCalls }
+                }, { scope, profile })
+                try {
+                    const allIds = result.results.flatMap(({ id, title }) => title ? [id, title] : [id])
+                    assert.equal(new Set(allIds).size, allIds.length, profile)
+                    assert.ok(result.results.every(dialog => dialog.owned && dialog.localPanel && dialog.connected && dialog.state === 'open'), profile)
+                    if (profile === 'unchanged') assert.deepEqual({ id: result.results[0].id, title: result.results[0].title }, result.before[0])
+                    if (profile === 'independent-forced') assert.equal(result.entropyCalls, 2)
+                    if (profile === 'detached') assert.equal(new Set(result.idsBeforeMount).size, 2)
+                    if (profile === 'blank') assert.equal(result.results[0].label, 'Localized title')
+                    if (profile === 'custom') {
+                        assert.equal(result.results[0].label, 'Explicit alternative')
+                        assert.ok(result.results[0].refs.includes('custom-external-name'))
+                    }
+                    const authorsRetained = await page.evaluate(() => dialogIdFixture.authors.every(([author, id]) => author.id === id && dialogIdFixture.lookup(id) === author))
+                    assert.equal(authorsRetained, true, profile)
+                    const { frameTree } = await cdp.send('Page.getFrameTree')
+                    const nodes = (await cdp.send('Accessibility.getFullAXTree', { frameId: frameTree.frame.id })).nodes
+                    const names = nodes.filter(node => node.role?.value === 'dialog' && !node.ignored).map(node => node.name?.value)
+                    assert.deepEqual(names.sort(), result.expected.slice().sort(), scope + ' ' + profile)
+                    const repeated = await page.evaluate(() => {
+                        const f = dialogIdFixture
+                        f.dialogs.forEach((dialog, index) => dialog.open(f.hosts[index]))
+                        return f.read().map(({ id, title }) => ({ id, title }))
+                    })
+                    assert.deepEqual(repeated, result.results.map(({ id, title }) => ({ id, title })))
+                } finally {
+                    await page.evaluate(() => {
+                        dialogIdFixture.dialogs.reverse().forEach(dialog => dialog.destroy())
+                        dialogIdFixture.wrapper.remove()
+                    })
+                }
+            }
+        } finally { await cdp.detach() }
+    })
+}

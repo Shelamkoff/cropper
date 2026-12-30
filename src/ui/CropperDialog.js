@@ -31,6 +31,36 @@ function restorationTarget(element) {
 }
 
 let nextDialogId = 0
+let dialogNamespace
+
+/** Separate copies can open in disconnected hosts before their trees meet. */
+function createDialogId() {
+    if (dialogNamespace === undefined) {
+        const words = new Uint32Array(4)
+        try {
+            if (!globalThis.crypto?.getRandomValues) throw new Error('random source unavailable')
+            globalThis.crypto.getRandomValues(words)
+        } catch {
+            // Partial DOM environments may not have native random values.
+            for (let index = 0; index < words.length; index++) words[index] = Math.random() * 0x100000000
+        }
+        dialogNamespace = Array.from(words, word => word.toString(16).padStart(8, '0')).join('')
+    }
+    return `oe-cropper-dialog-${dialogNamespace}-${++nextDialogId}`
+}
+
+/** Look in the actual destination tree, including a detached element root. */
+function hasIdCollision(document, tree, id, owner) {
+    const found = document.getElementById(id)
+    if (found && found !== owner) return true
+    if (tree === document) return false
+    if (tree.getElementById) {
+        const local = tree.getElementById(id)
+        return !!local && local !== owner
+    }
+    return tree.id === id && tree !== owner
+        || Array.from(tree.querySelectorAll?.('[id]') ?? []).some(element => element.id === id && element !== owner)
+}
 
 /** @param {Document} document */
 function topDialog(document) {
@@ -342,6 +372,8 @@ export class CropperDialog {
     /** @type {Document} */ #ownerDocument
     /** @type {HTMLElement} */ #overlay
     /** @type {HTMLElement} */ #dialog
+    /** @type {HTMLElement | null} */ #title = null
+    /** @type {string} */ #generatedId
     /** @type {HTMLElement} */ #cropperContainer
     /** @type {HTMLButtonElement} */ #cancelButton
     /** @type {HTMLButtonElement} */ #confirmButton
@@ -382,7 +414,7 @@ export class CropperDialog {
             throw new TypeError('limits.allowRotation must be a boolean')
         }
         this.#limits = limits
-        const dialogId = `oe-cropper-dialog-${++nextDialogId}`
+        const dialogId = this.#generatedId = createDialogId()
         const titleId = `${dialogId}-title`
 
         this.#overlay = document.createElement('div')
@@ -398,7 +430,7 @@ export class CropperDialog {
 
         const titleText = opts.title ?? opts.locale?.title ?? 'Crop image'
         if (typeof titleText === 'string' ? titleText.trim() !== '' : titleText) {
-            const title = document.createElement('div')
+            const title = this.#title = document.createElement('div')
             title.id = titleId
             title.className = 'oe-cropper-title'
             title.textContent = titleText
@@ -481,6 +513,7 @@ export class CropperDialog {
         if (!isHTMLElement(container) || container.ownerDocument !== document) {
             throw new TypeError('CropperDialog container must be an HTMLElement in ownerDocument')
         }
+        this.#ensureUniqueIds(container)
         let active = activeElementFor(container)
         while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
         this.#previousFocus = isHTMLElement(active) ? restorationTarget(active) : null
@@ -518,6 +551,34 @@ export class CropperDialog {
             this.#dialog.focus({ preventScroll: true })
         })
         return this
+    }
+
+    #ensureUniqueIds(container) {
+        const tree = container.getRootNode()
+        const document = this.#ownerDocument
+        const title = this.#title && this.#dialog.contains(this.#title) ? this.#title : null
+        const ownedDialog = this.#dialog.id === this.#generatedId
+        const ownedTitle = title?.id === `${this.#generatedId}-title`
+        const taken = (id, owner) => hasIdCollision(document, tree, id, owner)
+        if (!(ownedDialog && taken(this.#dialog.id, this.#dialog)
+            || ownedTitle && taken(title.id, title))) return
+
+        let next
+        do { next = createDialogId() }
+        while (taken(next, this.#dialog) || ownedTitle && taken(`${next}-title`, title))
+        this.#generatedId = next
+        if (ownedDialog) this.#dialog.id = next
+        if (ownedTitle) {
+            const previous = title.id
+            title.id = `${next}-title`
+            const references = this.#dialog.getAttribute('aria-labelledby')?.trim().split(/\s+/)
+            // Preserve explicit aria-label and independent authored references.
+            // Replace only the token naming this dialog's own visible title.
+            if (references?.includes(previous)) {
+                this.#dialog.setAttribute('aria-labelledby',
+                    references.map(id => id === previous ? title.id : id).join(' '))
+            }
+        }
     }
 
     #initializeCropper() {
