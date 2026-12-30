@@ -21,3 +21,25 @@ test('invalid transforms are rejected at the value-object boundary', () => {
   assert.throws(() => new TransformState(0, 0, 0, 0), RangeError)
   assert.throws(() => new TransformState(Number.NaN, 0, 1, 0), TypeError)
 })
+
+test('transform equality compares valid values from independently evaluated module copies', async () => {
+  const { TransformState: ForeignState } = await import('../src/TransformState.js?independent')
+  const own = new TransformState(2, -3, 1.5, 45)
+  const foreign = new ForeignState(2, -3, 1.5, 45)
+  assert.equal(own.equals(foreign), true)
+  assert.equal(foreign.equals(own), true)
+  for (const coordinates of [[3, -3, 1.5, 45], [2, 0, 1.5, 45], [2, -3, 2, 45], [2, -3, 1.5, 46]]) {
+    assert.equal(own.equals(new ForeignState(...coordinates)), false)
+    assert.equal(foreign.equals(new TransformState(...coordinates)), false)
+  }
+
+  // Existing same-brand equality uses immutable stored values, even when a
+  // subclass overrides a getter for another purpose.
+  class DerivedState extends TransformState {
+    get x() { return 100 }
+  }
+  const derived = new DerivedState(2, -3, 1.5, 45)
+  assert.equal(own.equals(derived), true)
+  assert.equal(derived.equals(own), true)
+  assert.equal(own.equals(new DerivedState(3, -3, 1.5, 45)), false)
+})

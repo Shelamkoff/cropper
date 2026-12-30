@@ -87,10 +87,19 @@ export class TransformState {
      * @returns {boolean}
      */
     equals(other) {
-        return this.#x === other.#x
-            && this.#y === other.#y
-            && this.#scale === other.#scale
-            && this.#rotation === other.#rotation
+        // Independent package copies and iframe modules have distinct
+        // private brands. Retain stored-value equality for our own brand,
+        // and compare the public coordinates of compatible foreign states.
+        if (#x in other) {
+            return this.#x === other.#x
+                && this.#y === other.#y
+                && this.#scale === other.#scale
+                && this.#rotation === other.#rotation
+        }
+        return this.#x === other.x
+            && this.#y === other.y
+            && this.#scale === other.scale
+            && this.#rotation === other.rotation
     }
 
     /**

@@ -4137,3 +4137,37 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`transform equality accepts separately evaluated owner-realm values (${entry})`, async page => {
+        const result = await page.evaluate(async entry => {
+            const { TransformState } = await import(entry)
+            const frame = document.createElement('iframe')
+            const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }))
+            frame.srcdoc = '<script type="importmap">{"imports":{"@shelamkoff/event-bus":"/node_modules/@shelamkoff/event-bus/dist/index.js"}}</script>'
+            document.body.append(frame)
+            try {
+                await loaded
+                const { TransformState: FrameState } = await frame.contentWindow.eval(`import(${JSON.stringify(entry)})`)
+                const other = entry === '/src/index.js' ? '/dist/src/index.js' : '/src/index.js'
+                const { TransformState: OtherState } = await import(other)
+                const coords = [17, -25, 1.25, -90]
+                const own = new TransformState(...coords)
+                const peers = [new FrameState(...coords), new OtherState(...coords)]
+                const compare = (a, b) => [a.equals(b), b.equals(a)]
+                const different = [[18, -25, 1.25, -90], [17, -24, 1.25, -90], [17, -25, 2, -90], [17, -25, 1.25, 0]]
+                return {
+                    independent: [TransformState !== FrameState, TransformState !== OtherState],
+                    equal: peers.map(peer => compare(own, peer)),
+                    different: [FrameState, OtherState].map(State => different.map(values => compare(own, new State(...values)))),
+                    original: own.toPlain(),
+                }
+            } finally { frame.remove() }
+        }, entry)
+        const unequal = Array.from({ length: 4 }, () => [false, false])
+        assert.deepEqual(result, {
+            independent: [true, true], equal: [[true, true], [true, true]],
+            different: [unequal, unequal], original: { x: 17, y: -25, scale: 1.25, rotation: -90 },
+        })
+    })
+}

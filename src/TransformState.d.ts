@@ -12,6 +12,7 @@ export class TransformState {
     withZoom(newScale: number, pivotX: number, pivotY: number): TransformState
     withRotation(deltaDeg: number): TransformState
     clamp(limits: TransformLimits): TransformState
+    /** Compare stored values, or public coordinates of a compatible state from another module realm. */
     equals(other: TransformState): boolean
     toPlain(): Transform
 

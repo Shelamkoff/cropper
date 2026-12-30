@@ -1,6 +1,6 @@
 import '@shelamkoff/cropper/styles.css'
 import {
-  Cropper, CropperDialog, Toolbar, cropperStylesUrl,
+  Cropper, CropperDialog, Toolbar, TransformState, cropperStylesUrl,
   type CropperOptions, type CropperDialogState, type Transform,
 } from '@shelamkoff/cropper'
 
@@ -87,3 +87,17 @@ toolbar.onAction = action => { action satisfies string }
 toolbar.onAction = previousAction
 toolbar.onAction = function (this: void, action) { action satisfies string }
 toolbar.onAction = null
+
+
+// Compatible independently implemented values retain the structural state contract.
+const ownState = new TransformState(2, -3, 1.5, 45)
+const compatibleState = {
+  ...ownState.toPlain(),
+  withPan: ownState.withPan.bind(ownState),
+  withZoom: ownState.withZoom.bind(ownState),
+  withRotation: ownState.withRotation.bind(ownState),
+  clamp: ownState.clamp.bind(ownState),
+  equals: ownState.equals.bind(ownState),
+  toPlain: ownState.toPlain.bind(ownState),
+} satisfies TransformState
+ownState.equals(compatibleState) satisfies boolean
