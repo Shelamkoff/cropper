@@ -3474,3 +3474,43 @@ testInBrowser('blank translations do not remove the native names of crop dialog 
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()
     assert.equal(await page.evaluate(() => window.labelDialog.result), null)
 })
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser('renderer default height matches its captured width (' + entry + ')', async page => {
+        const result = await page.evaluate(async entry => {
+            const { Renderer, TransformState } = await import(entry)
+            const canvas = document.createElement('canvas')
+            canvas.width = canvas.height = 30
+            const context = canvas.getContext('2d')
+            context.fillStyle = '#008000'
+            context.fillRect(0, 0, 30, 30)
+            const image = new Image()
+            image.src = canvas.toDataURL()
+            await image.decode()
+            const render = (config) => new Renderer().render({
+                image,
+                transform: new TransformState(),
+                clipRegion: { type: 'rect', cx: 15, cy: 15, rx: 15, ry: 15 },
+                fitScale: 1,
+                outputConfig: config,
+            })
+            const outcomes = []
+            for (const height of [undefined, 18]) {
+                let reads = 0
+                const config = {
+                    get width() { reads++; return reads === 1 ? 24 : 36 },
+                    height, format: 'image/png',
+                }
+                const blob = await render(config)
+                const bitmap = await createImageBitmap(blob)
+                outcomes.push([reads, bitmap.width, bitmap.height, blob.type])
+                bitmap.close()
+            }
+            return outcomes
+        }, entry)
+        assert.deepEqual(result, [
+            [1, 24, 24, 'image/png'],
+            [1, 24, 18, 'image/png'],
+        ])
+    })
+}

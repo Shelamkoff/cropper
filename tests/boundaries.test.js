@@ -74,3 +74,26 @@ test('a synchronous PNG fallback failure rejects the pending render after an asy
   assert.doesNotThrow(() => finish(null))
   await assert.rejects(result, error => error === failure)
 })
+
+test('renderer defaults output height to the same width snapshot', async () => {
+    const context = { save() {}, restore() {}, fillRect() {}, translate() {}, scale() {}, drawImage() {} }
+    const canvas = {
+        getContext: () => context,
+        toBlob(callback) { callback({ width: this.width, height: this.height }) },
+    }
+    let reads = 0
+    const config = {
+        get width() { reads++; return reads === 1 ? 24 : 36 },
+        format: 'image/png',
+    }
+    const result = await new Renderer().render({
+        ownerDocument: { createElement: () => canvas },
+        image: { naturalWidth: 100, naturalHeight: 100 },
+        transform: { x: 0, y: 0, scale: 1, rotation: 0 },
+        clipRegion: { type: 'rect', cx: 50, cy: 50, rx: 50, ry: 50 },
+        fitScale: 1,
+        outputConfig: config,
+    })
+    assert.deepEqual(result, { width: 24, height: 24 })
+    assert.equal(reads, 1)
+})

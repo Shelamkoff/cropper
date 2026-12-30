@@ -34,7 +34,7 @@ export class Renderer {
      */
     async render({ image, transform, clipRegion, fitScale, outputConfig, ownerDocument = image.ownerDocument }) {
         const outW = outputConfig.width
-        const outH = outputConfig.height ?? outputConfig.width
+        const outH = outputConfig.height ?? outW
         const format = outputConfig.format ?? 'image/webp'
         const quality = outputConfig.quality ?? 0.85
         const fillColor = outputConfig.fillColor ?? '#000'
