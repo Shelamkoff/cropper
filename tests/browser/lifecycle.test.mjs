@@ -1510,6 +1510,108 @@ testInBrowser('keyboard crop areas have a meaningful default or localized access
     }
 })
 
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    for (const frame of [false, true]) {
+        testInBrowser(`modal hidden and localized titles retain an accessible name (${modulePath}, frame=${frame})`, async page => {
+            const cdp = await page.context().newCDPSession(page)
+            const cases = [
+                [{}, 'Crop image', 'Crop image'],
+                [{ title: 'User picture', locale: { title: 'Фото' } }, 'User picture', 'User picture'],
+                [{ locale: { title: 'Фото' } }, 'Фото', 'Фото'],
+                [{ title: '' }, null, 'Crop image'],
+                [{ title: '', locale: { title: 'Фото' } }, null, 'Фото'],
+                [{ locale: { title: '' } }, null, 'Crop image'],
+                [{ title: '', locale: { title: '' } }, null, 'Crop image'],
+                [{ title: '  ' }, null, 'Crop image'],
+                [{ title: ' \t ', locale: { title: 'Фото' } }, null, 'Фото'],
+                [{ locale: { title: '\t  ' } }, null, 'Crop image'],
+                [{ title: '', locale: { title: ' \u00a0 ' } }, null, 'Crop image'],
+                [{ title: '  User picture  ' }, '  User picture  ', 'User picture'],
+            ]
+            await page.evaluate(async ({ modulePath, frame }) => {
+                const { CropperDialog } = await import(modulePath)
+                let doc = document
+                if (frame) {
+                    const iframe = document.createElement('iframe')
+                    iframe.id = 'named-dialog-frame'
+                    iframe.style.cssText = 'width:640px;height:500px;border:0'
+                    document.body.append(iframe)
+                    doc = iframe.contentDocument
+                    const stylesheet = doc.createElement('link')
+                    stylesheet.rel = 'stylesheet'
+                    stylesheet.href = modulePath.startsWith('/dist') ? '/dist/styles/cropper.css' : '/styles/cropper.css'
+                    const loaded = new Promise((resolve, reject) => {
+                        stylesheet.onload = resolve
+                        stylesheet.onerror = reject
+                    })
+                    doc.head.append(stylesheet)
+                    await loaded
+                }
+                const form = doc.createElement('form')
+                const opener = doc.createElement('button')
+                opener.type = 'button'
+                opener.id = 'named-dialog-opener'
+                opener.textContent = 'Open cropper'
+                form.append(opener)
+                doc.body.append(form)
+                let submits = 0
+                form.addEventListener('submit', event => { submits++; event.preventDefault() })
+                const source = doc.createElement('canvas').toDataURL()
+                window.dialogNameFixture = {
+                    doc, opener,
+                    open: options => {
+                        opener.focus()
+                        window.dialogNameFixture.dialog = new CropperDialog(source, {
+                            ownerDocument: doc, viewportSize: 120, toolbar: false, ...options,
+                        }).open(form)
+                    },
+                    get submits() { return submits },
+                }
+            }, { modulePath, frame })
+            const root = frame ? page.frameLocator('#named-dialog-frame') : page
+            const accessibleNodes = async () => {
+                const tree = await cdp.send('Page.getFrameTree')
+                const frameId = frame ? tree.frameTree.childFrames[0].frame.id : tree.frameTree.frame.id
+                return (await cdp.send('Accessibility.getFullAXTree', { frameId })).nodes
+            }
+            try {
+                for (const [index, [options, heading, name]] of cases.entries()) {
+                    await page.evaluate(options => window.dialogNameFixture.open(options), options)
+                    const panel = root.locator('.oe-cropper-dialog')
+                    await root.locator('.oe-cropper-btn--confirm:enabled').waitFor()
+                    const label = JSON.stringify(options)
+                    const markup = await panel.evaluate(panel => {
+                        const title = panel.querySelector('.oe-cropper-title')
+                        return { title: title?.textContent ?? null, titleId: title?.id ?? null,
+                            labelledby: panel.getAttribute('aria-labelledby'), label: panel.getAttribute('aria-label'),
+                            focused: panel.ownerDocument.activeElement === panel }
+                    })
+                    const nativeDialog = (await accessibleNodes()).find(node => !node.ignored && node.role?.value === 'dialog')
+                    assert.equal(nativeDialog?.name?.value, name, label + ': native accessibility name')
+                    assert.equal(await root.getByRole('dialog', { name, exact: true }).count(), 1, label)
+                    assert.equal(markup.title, heading, label)
+                    assert.equal(markup.labelledby, markup.titleId, label)
+                    assert.equal(markup.label, heading === null ? name : null, label)
+                    assert.equal(markup.focused, true, label)
+                    await page.keyboard.press('Tab')
+                    const viewport = panel.getByRole('group', { name: 'Image crop area', exact: true })
+                    assert.equal(await viewport.evaluate(el => el.ownerDocument.activeElement === el), true, label)
+                    if (index % 2 === 0) await page.keyboard.press('Escape')
+                    else await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
+                    const closed = await page.evaluate(async () => {
+                        const { dialog, doc, opener, submits } = window.dialogNameFixture
+                        const result = await dialog.result
+                        return { result, state: dialog.state, focused: doc.activeElement === opener, submits }
+                    })
+                    assert.deepEqual(closed, { result: null, state: 'closed', focused: true, submits: 0 }, label)
+                    assert.equal((await accessibleNodes()).some(node => !node.ignored && node.role?.value === 'dialog'), false, label)
+                    await page.evaluate(() => window.dialogNameFixture.dialog.destroy())
+                }
+            } finally { await page.evaluate(() => window.dialogNameFixture?.dialog?.destroy()) }
+        })
+    }
+}
+
 testInBrowser('custom light and shadow controls own consumed keys while ordinary modal keys still work', async page => {
     for (const shadow of [false, true]) {
         await page.evaluate(async shadow => {

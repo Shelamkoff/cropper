@@ -241,7 +241,7 @@ export class CropperDialog {
         this.#dialog.tabIndex = -1
 
         const titleText = opts.title ?? opts.locale?.title ?? 'Crop image'
-        if (titleText) {
+        if (typeof titleText === 'string' ? titleText.trim() !== '' : titleText) {
             const title = document.createElement('div')
             title.id = titleId
             title.className = 'oe-cropper-title'
@@ -249,7 +249,9 @@ export class CropperDialog {
             this.#dialog.setAttribute('aria-labelledby', titleId)
             this.#dialog.appendChild(title)
         } else {
-            this.#dialog.setAttribute('aria-label', opts.locale?.title ?? 'Crop image')
+            const fallbackTitle = opts.locale?.title
+            this.#dialog.setAttribute('aria-label',
+                typeof fallbackTitle === 'string' && fallbackTitle.trim() ? fallbackTitle : 'Crop image')
         }
 
         this.#cropperContainer = document.createElement('div')

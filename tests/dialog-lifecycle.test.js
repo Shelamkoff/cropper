@@ -14,6 +14,34 @@ function page(t) {
     return window.document
 }
 
+test('modal titles keep a nonblank accessible name even when the heading is hidden', async t => {
+    const doc = page(t)
+    for (const [options, heading, label] of [
+        [{}, 'Crop image', null],
+        [{ title: 'User picture', locale: { title: 'Фото' } }, 'User picture', null],
+        [{ locale: { title: 'Фото' } }, 'Фото', null],
+        [{ title: '' }, null, 'Crop image'],
+        [{ title: '', locale: { title: 'Фото' } }, null, 'Фото'],
+        [{ locale: { title: '' } }, null, 'Crop image'],
+        [{ title: '', locale: { title: '' } }, null, 'Crop image'],
+        [{ title: '  ' }, null, 'Crop image'],
+        [{ title: ' \t ', locale: { title: 'Фото' } }, null, 'Фото'],
+        [{ locale: { title: '\t  ' } }, null, 'Crop image'],
+        [{ title: '', locale: { title: ' \u00a0 ' } }, null, 'Crop image'],
+        [{ title: '  User picture  ' }, '  User picture  ', null],
+    ]) {
+        const dialog = new CropperDialog('unused.png', { ownerDocument: doc, toolbar: false, ...options })
+        try {
+            const panel = dialog.element.querySelector('[role="dialog"]')
+            const title = panel.querySelector('.oe-cropper-title')
+            assert.equal(title?.textContent ?? null, heading, JSON.stringify(options))
+            assert.equal(panel.getAttribute('aria-label'), label, JSON.stringify(options))
+            assert.equal(panel.getAttribute('aria-labelledby'), title?.id ?? null, JSON.stringify(options))
+        } finally { dialog.destroy() }
+        assert.equal(await dialog.result, null)
+    }
+})
+
 test('cancelling an adopted overlay leaves Escape and focus with the original dialog stack', async t => {
     const doc = page(t)
     const trigger = doc.querySelector('button')
