@@ -52,6 +52,39 @@ function containsFocus(container, element) {
     return false
 }
 
+/**
+ * The modal manually traverses positive tab stops. Native named radios in the
+ * same form are one sequential stop, not one stop per input. Ordinary-only
+ * groups retain native Tab traversal. The candidates share the dialog's tree.
+ * @param {HTMLElement[]} ordered
+ * @param {Element | null} active
+ */
+function skippedRadioStops(ordered, active) {
+    const forms = new Map()
+    for (const element of ordered) {
+        if (!element.matches('input[type="radio"]')) continue
+        const radio = /** @type {HTMLInputElement} */ (element)
+        if (!radio.name) continue
+        let names = forms.get(radio.form)
+        if (!names) forms.set(radio.form, names = new Map())
+        let group = names.get(radio.name)
+        if (!group) names.set(radio.name, group = [])
+        group.push(radio)
+    }
+    const skipped = new Set()
+    for (const names of forms.values()) {
+        for (const group of names.values()) {
+            if (!group.some(control => control.tabIndex > 0)) continue
+            // Prefer the currently checked eligible member. Without one,
+            // retain a focused member or the first in sequential order.
+            const stop = group.find(control => control.checked)
+                ?? (group.includes(active) ? active : group[0])
+            for (const control of group) if (control !== stop) skipped.add(control)
+        }
+    }
+    return skipped
+}
+
 /** @param {KeyboardEvent} event */
 function handleDocumentKeydown(event, openDialogs) {
     const dialog = openDialogs[openDialogs.length - 1]
@@ -74,8 +107,12 @@ function handleDocumentKeydown(event, openDialogs) {
             return !(hasLayout && element.getClientRects().length === 0) && style?.display !== 'none'
                 && !['hidden', 'collapse'].includes(style?.visibility)
         })
-    const positive = candidates.filter(element => element.tabIndex > 0).sort((a, b) => a.tabIndex - b.tabIndex)
-    const ordinary = candidates.filter(element => element.tabIndex === 0)
+    const positiveCandidates = candidates.filter(element => element.tabIndex > 0).sort((a, b) => a.tabIndex - b.tabIndex)
+    const ordinaryCandidates = candidates.filter(element => element.tabIndex === 0)
+    const active = activeElementFor(root)
+    const skipped = skippedRadioStops([...positiveCandidates, ...ordinaryCandidates], active)
+    const positive = positiveCandidates.filter(element => !skipped.has(element))
+    const ordinary = ordinaryCandidates.filter(element => !skipped.has(element))
     const focusable = [...positive, ...ordinary]
     if (focusable.length === 0) {
         event.preventDefault()
@@ -85,7 +122,6 @@ function handleDocumentKeydown(event, openDialogs) {
 
     const first = /** @type {HTMLElement} */ (focusable[0])
     const last = /** @type {HTMLElement} */ (focusable[focusable.length - 1])
-    const active = activeElementFor(root)
     // In a constrained, scrollable dialog, wrapping focus must also reveal
     // the destination. Ordinary dialogs retain their no-scroll behavior.
     const focusBoundary = control => {
@@ -94,7 +130,8 @@ function handleDocumentKeydown(event, openDialogs) {
             || (root.scrollWidth > root.clientWidth && ['auto', 'scroll'].includes(style?.overflowX))
         control.focus({ preventScroll: !scrollable })
     }
-    if (positive.length) {
+    const activePositiveIndex = positiveCandidates.indexOf(active)
+    if (positive.length || activePositiveIndex >= 0) {
         // Positive tab stops are visited before the ordinary DOM sequence.
         // Native navigation among them may otherwise enter unrelated host
         // controls with an interleaved positive tabindex. Keep that segment
@@ -104,10 +141,15 @@ function handleDocumentKeydown(event, openDialogs) {
             focusBoundary(event.shiftKey ? last : first)
             return
         }
-        const index = positive.indexOf(active)
-        if (index >= 0) {
+        if (activePositiveIndex >= 0) {
             event.preventDefault()
-            const target = event.shiftKey ? positive[index - 1] ?? last : positive[index + 1] ?? ordinary[0] ?? first
+            // A host can programmatically focus a skipped radio. Continue
+            // from its actual position without escaping to a host tab stop.
+            const ordered = event.shiftKey
+                ? positiveCandidates.slice(0, activePositiveIndex).reverse()
+                : positiveCandidates.slice(activePositiveIndex + 1)
+            const target = ordered.find(element => !skipped.has(element))
+                ?? (event.shiftKey ? last : ordinary[0] ?? first)
             focusBoundary(target)
             return
         }

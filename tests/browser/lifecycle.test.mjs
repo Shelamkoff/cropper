@@ -3892,3 +3892,91 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    for (const scenario of ['checked', 'unchecked', 'disabled', 'hidden', 'ordinary', 'only-ordinary', 'distinct-forms', 'unnamed']) {
+        testInBrowser(`positive custom radio groups retain one sequential tab stop (${entry}, ${scenario})`, async page => {
+            await page.evaluate(async ({ entry, scenario }) => {
+                const { CropperDialog } = await import(entry)
+                const source = document.createElement('canvas')
+                source.width = source.height = 64
+                const opener = document.body.appendChild(document.createElement('button'))
+                opener.textContent = 'Open radio fixture'; opener.id = 'radio-opener'
+                const outside = document.body.appendChild(document.createElement('button'))
+                outside.textContent = 'Outside the modal'; outside.tabIndex = 3; outside.id = 'radio-outside'
+                opener.focus()
+                let mask
+                const shapeStrategy = {
+                    renderMask(_size, doc) {
+                        mask = doc.createElement('div')
+                        mask.style.cssText = 'position:absolute;inset:0;display:flex;align-items:flex-start;gap:4px'
+                        for (const [id, tabIndex] of [['before', 1], ['a', 2], ['b', 2], ['c', 2], ['after', 4]]) {
+                            const control = doc.createElement(['before', 'after'].includes(id) ? 'button' : 'input')
+                            control.id = `radio-${id}`; control.tabIndex = tabIndex
+                            if (control.localName === 'input') {
+                                control.type = 'radio'
+                                if (scenario !== 'unnamed') control.name = 'choice'
+                                control.checked = id === 'b' && scenario !== 'unchecked'
+                                if (scenario === 'only-ordinary') control.tabIndex = 0
+                                if (id === 'b') {
+                                    if (scenario === 'disabled') control.disabled = true
+                                    if (scenario === 'hidden') control.hidden = true
+                                    if (scenario === 'ordinary') control.tabIndex = 0
+                                }
+                            } else control.textContent = id
+                            if (scenario === 'distinct-forms' && id === 'c') {
+                                const form = doc.createElement('form'); form.append(control); mask.append(form)
+                            } else mask.append(control)
+                        }
+                        return mask
+                    },
+                    getClipRegion: size => ({ type: 'rect', cx: size.width / 2, cy: size.height / 2, rx: size.width / 2, ry: size.height / 2 }),
+                    update() {}, destroy() { mask?.remove() },
+                }
+                const dialog = new CropperDialog(source.toDataURL(), { toolbar: false, viewportSize: 200, shapeStrategy }).open()
+                window.radioTabFixture = { dialog, opener, outside }
+            }, { entry, scenario })
+            await page.waitForFunction(() => !document.querySelector('.oe-cropper-btn--confirm').disabled)
+            const expectFocus = async name => {
+                assert.equal(await page.evaluate(() => {
+                    const active = document.activeElement
+                    return active.id || active.getAttribute('aria-label') || active.textContent.trim()
+                }), name, scenario)
+            }
+            const press = async (key, destination) => {
+                await page.keyboard.press(key); await expectFocus(destination)
+            }
+            try {
+                const ordinaryGroup = ['ordinary', 'only-ordinary'].includes(scenario)
+                const radioStops = ordinaryGroup ? [] : scenario === 'distinct-forms' ? ['radio-b', 'radio-c']
+                    : scenario === 'unnamed' ? ['radio-a', 'radio-b', 'radio-c']
+                    : scenario === 'checked' ? ['radio-b'] : ['radio-a']
+                const order = ['radio-before', ...radioStops, 'radio-after', 'Image crop area',
+                    ...(ordinaryGroup ? ['radio-b'] : []), 'Cancel', 'Apply']
+                for (const stop of order) await press('Tab', stop)
+                await press('Tab', order[0])
+                for (const stop of order.toReversed()) await press('Shift+Tab', stop)
+                if (scenario === 'checked') {
+                    // A skipped control can still be focused programmatically.
+                    await page.locator('#radio-a').focus()
+                    await press('Tab', 'radio-b')
+                    await page.locator('#radio-c').focus()
+                    await press('Shift+Tab', 'radio-b')
+                    await press('ArrowRight', 'radio-c')
+                    assert.equal(await page.locator('#radio-c').evaluate(el => el.checked), true)
+                    await press('Tab', 'radio-after')
+                    await press('Shift+Tab', 'radio-c')
+                    await press('Shift+Tab', 'radio-before')
+                }
+                await page.keyboard.press('Escape')
+                assert.deepEqual(await page.evaluate(async () => ({ result: await window.radioTabFixture.dialog.result,
+                    restored: document.activeElement.id })), { result: null, restored: 'radio-opener' })
+            } finally {
+                await page.evaluate(() => {
+                    const { dialog, opener, outside } = window.radioTabFixture
+                    dialog.destroy(); opener.remove(); outside.remove()
+                })
+            }
+        })
+    }
+}

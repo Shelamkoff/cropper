@@ -55,7 +55,7 @@ if (blob) uploadAvatar(blob)
 dialog.destroy()
 ```
 
-`result` settles exactly once. Confirmation resolves it with a `Blob`; cancellation, an aborted `signal`, or destruction resolves it with `null`. Closing the topmost dialog restores the control that invoked it when that control is still focusable inside the surviving dialog, falling back to that dialog if needed. Closing the last dialog restores its connected host control. Custom controls can consume Escape or Tab using `preventDefault()`; the dialog handles only events that have not already been consumed.
+`result` settles exactly once. Confirmation resolves it with a `Blob`; cancellation, an aborted `signal`, or destruction resolves it with `null`. Closing the topmost dialog restores the control that invoked it when that control is still focusable inside the surviving dialog, falling back to that dialog if needed. Closing the last dialog restores its connected host control. Custom controls can consume Escape or Tab using `preventDefault()`; the dialog handles only events that have not already been consumed. The modal’s managed positive tab sequence keeps named radio buttons in each form as one stop: the checked eligible radio, or the focused or first eligible member when none is checked.
 
 An empty or whitespace-only visible title hides the heading; the dialog still has the nonblank localized `locale.title` or the default accessible name “Crop image”. Blank action labels fall back to their nonblank localized or English defaults so dialog and toolbar controls remain named.
 
