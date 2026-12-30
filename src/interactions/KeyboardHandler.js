@@ -1,5 +1,17 @@
 import { clamp } from '../utils.js'
 
+/** A custom scroll region owns native arrows only on its scrollable axis. */
+function ownsArrowScroll(element, axis) {
+    const horizontal = axis === 'x'
+    const hasOverflow = horizontal ? element.scrollWidth > element.clientWidth
+        : element.scrollHeight > element.clientHeight
+    if (!hasOverflow) return false
+    const style = element.ownerDocument?.defaultView?.getComputedStyle?.(element)
+    const overflow = horizontal ? style?.overflowX : style?.overflowY
+    // Keep ownership even at a scroll boundary (including RTL scroll positions).
+    return overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay'
+}
+
 /**
  * Keyboard interaction — arrows for pan, +/- for zoom, R for rotate.
  *
@@ -54,11 +66,14 @@ export class KeyboardHandler {
         const ctx = attachment?.ctx
         if (!this.enabled || !ctx || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
         if (e.altKey || e.ctrlKey || e.metaKey) return
+        const scrollAxis = ['ArrowLeft', 'ArrowRight'].includes(e.key) ? 'x'
+            : ['ArrowUp', 'ArrowDown'].includes(e.key) ? 'y' : null
         // Custom masks can contain editable or native media controls, including inside a
         // shadow root whose host is the retargeted event target.
         for (const node of e.composedPath()) {
             if (node === ctx.viewportElement) break
             if (node.matches?.('input, textarea, select, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], [role="spinbutton"]')) return
+            if (scrollAxis && ownsArrowScroll(node, scrollAxis)) return
         }
 
         // TransformState exposes its coordinates through prototype getters.

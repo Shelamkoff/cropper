@@ -4263,3 +4263,101 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`custom scroll regions retain native keyboard arrows on their axis (${entry})`, async page => {
+        for (const [axis, direction, shadow] of [['vertical', 'ltr', false], ['vertical', 'rtl', true], ['horizontal', 'ltr', true], ['horizontal', 'rtl', false]]) {
+            await page.evaluate(async ({ entry, axis, direction, shadow }) => {
+                const { Cropper, FreeShape } = await import(entry)
+                const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = 200
+                const host = document.body.appendChild(document.createElement('div'))
+                const shape = new FreeShape(), events = []
+                let scrollRegion, button, hidden, empty
+                function createRegion(doc, overflow) {
+                    const region = doc.createElement('div')
+                    region.tabIndex = 0; region.dir = direction
+                    region.style.cssText = `width:100px;height:60px;overflow-x:${axis === 'horizontal' ? overflow === 'none' ? 'auto' : overflow : 'hidden'};overflow-y:${axis === 'vertical' ? overflow === 'none' ? 'auto' : overflow : 'hidden'};scroll-behavior:auto`
+                    const content = doc.createElement('div')
+                    content.style.cssText = `width:${axis === 'horizontal' && overflow !== 'none' ? 1000 : 80}px;height:${axis === 'vertical' && overflow !== 'none' ? 800 : 40}px`
+                    region.append(content)
+                    return region
+                }
+                const strategy = {
+                    renderMask(size, doc) {
+                        const mask = shape.renderMask(size, doc)
+                        mask.style.pointerEvents = 'auto'
+                        const wrapper = mask.appendChild(doc.createElement('div'))
+                        const root = shadow ? wrapper.attachShadow({ mode: 'open' }) : wrapper
+                        scrollRegion = createRegion(doc, 'auto'); root.append(scrollRegion)
+                        button = doc.createElement('button'); button.textContent = 'Nested control'; scrollRegion.firstChild.append(button)
+                        hidden = createRegion(doc, 'hidden'); root.append(hidden)
+                        empty = createRegion(doc, 'none'); empty.style.overflow = 'auto'; root.append(empty)
+                        wrapper.addEventListener('keydown', event => { events.push(event.isTrusted) })
+                        return mask
+                    },
+                    getClipRegion(size) { return shape.getClipRegion(size) },
+                    update(size) { shape.update(size) }, destroy() { shape.destroy() },
+                }
+                const cropper = new Cropper({ source: canvas.toDataURL(), container: host, viewportSize: 240,
+                    interactions: ['keyboard'], limits: { allowRotation: true }, shapeStrategy: strategy })
+                await new Promise((resolve, reject) => { cropper.once('ready', resolve); cropper.once('error', ({ error }) => reject(error)) })
+                const changes = []; cropper.on('change', ({ transform }) => changes.push(transform))
+                window.keyboardScrollFixture = { cropper, host, scrollRegion, button, hidden, empty, changes, events }
+                scrollRegion.focus()
+            }, { entry, axis, direction, shadow })
+            const label = JSON.stringify({ entry, axis, direction, shadow })
+            try {
+                const read = () => page.evaluate(() => {
+                    const { cropper, scrollRegion, changes, events } = window.keyboardScrollFixture
+                    return { state: cropper.getTransform(), x: scrollRegion.scrollLeft, y: scrollRegion.scrollTop,
+                        changes: changes.length, allTrusted: events.every(Boolean) }
+                })
+                const key = axis === 'vertical' ? 'ArrowDown' : direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight'
+                const reverse = axis === 'vertical' ? 'ArrowUp' : direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft'
+                const orthogonal = axis === 'vertical' ? 'ArrowRight' : 'ArrowDown'
+                const before = await read()
+                await page.keyboard.press(key)
+                assert.deepEqual((await read()).state, before.state, label + ': scroll region must not pan the crop')
+                await page.waitForFunction(axis => Math.abs(window.keyboardScrollFixture.scrollRegion[axis === 'vertical' ? 'scrollTop' : 'scrollLeft']) > 0, axis)
+                const scroll = await read()
+                assert.ok(axis === 'vertical' ? scroll.y > 0 : direction === 'rtl' ? scroll.x < 0 : scroll.x > 0, label)
+                await page.evaluate(({ axis, direction }) => {
+                    const { scrollRegion, button } = window.keyboardScrollFixture
+                    button.focus({ preventScroll: true })
+                    if (axis === 'vertical') scrollRegion.scrollTop = scrollRegion.scrollHeight
+                    else scrollRegion.scrollLeft = (direction === 'rtl' ? -1 : 1) * scrollRegion.scrollWidth
+                }, { axis, direction })
+                await page.keyboard.press(key)
+                assert.deepEqual((await read()).state, before.state, label + ': nested focused control at boundary')
+                await page.keyboard.press(reverse)
+                assert.deepEqual((await read()).state, before.state, label + ': native reverse scroll')
+                assert.equal((await read()).changes, 0, label)
+                await page.evaluate(() => window.keyboardScrollFixture.scrollRegion.focus({ preventScroll: true }))
+                await page.keyboard.press(orthogonal)
+                assert.equal((await read()).changes, 1, label + ': orthogonal arrow remains a crop edit')
+                for (const name of ['hidden', 'empty']) {
+                    await page.evaluate(name => window.keyboardScrollFixture[name].focus({ preventScroll: true }), name)
+                    await page.keyboard.press(key)
+                }
+                assert.equal((await read()).changes, 3, label + ': hidden/nonoverflow panels do not own keyboard scroll')
+                await page.evaluate(() => window.keyboardScrollFixture.scrollRegion.focus({ preventScroll: true }))
+                await page.keyboard.press('r')
+                await page.keyboard.press('=')
+                assert.equal((await read()).state.rotation, 15, label)
+                assert.ok((await read()).state.scale > 1, label)
+                assert.equal((await read()).changes, 5, label)
+                await page.evaluate(() => window.keyboardScrollFixture.cropper.element.focus({ preventScroll: true }))
+                await page.keyboard.press('ArrowDown')
+                assert.equal((await read()).changes, 6, label + ': viewport arrow remains usable')
+                assert.equal((await read()).allTrusted, true, label)
+            } finally {
+                await page.evaluate(() => {
+                    window.keyboardScrollFixture.cropper.destroy()
+                    window.keyboardScrollFixture.host.remove()
+                    delete window.keyboardScrollFixture
+                })
+            }
+        }
+    })
+}

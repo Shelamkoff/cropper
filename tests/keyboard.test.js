@@ -119,3 +119,46 @@ test('keyboard edits preserve all fields of a TransformState returned by a custo
         { x: 5.5, y: 18.5, scale: 2.1, rotation: 90 },
     ])
 })
+
+test('native scrollable descendants keep arrow keys on their scrollable axis', async t => {
+    const { JSDOM } = await import('jsdom')
+    const { window } = new JSDOM('<main><div id="vertical"><button></button></div><div id="horizontal"></div><div id="hidden"></div><div id="empty"></div><div id="shadow"></div></main>')
+    const viewportElement = window.document.querySelector('main')
+    const keyboard = new KeyboardHandler()
+    const updates = []
+    keyboard.attach({
+        viewportElement, viewportSize: { width: 200, height: 100 },
+        limits: { minScale: 1, maxScale: 3, allowRotation: true },
+        getTransform: () => ({ x: 0, y: 0, scale: 1, rotation: 0 }),
+        setTransform: next => updates.push(next),
+    })
+    t.after(() => { keyboard.detach(); window.close() })
+    const region = (element, x, y, overflowX = 'auto', overflowY = 'auto') => {
+        element.style.overflowX = overflowX
+        element.style.overflowY = overflowY
+        Object.defineProperties(element, {
+            scrollWidth: { value: x ? 400 : 100 }, clientWidth: { value: 100 },
+            scrollHeight: { value: y ? 400 : 100 }, clientHeight: { value: 100 },
+        })
+        return element
+    }
+    const vertical = region(viewportElement.querySelector('#vertical'), false, true)
+    const horizontal = region(viewportElement.querySelector('#horizontal'), true, false)
+    horizontal.dir = 'rtl'
+    const hidden = region(viewportElement.querySelector('#hidden'), true, true, 'hidden', 'hidden')
+    const empty = region(viewportElement.querySelector('#empty'), false, false)
+    const shadow = viewportElement.querySelector('#shadow').attachShadow({ mode: 'open' })
+    const inner = region(shadow.appendChild(window.document.createElement('div')), true, true, 'scroll', 'scroll')
+    const child = inner.appendChild(window.document.createElement('span'))
+    const press = (target, key) => target.dispatchEvent(new window.KeyboardEvent('keydown', {
+        key, bubbles: true, cancelable: true, composed: true,
+    }))
+    for (const [target, keys] of [[vertical, ['ArrowUp', 'ArrowDown']], [vertical.firstChild, ['ArrowDown']], [horizontal, ['ArrowLeft', 'ArrowRight']], [child, ['ArrowUp', 'ArrowRight']]]) {
+        for (const key of keys) assert.equal(press(target, key), true, `${target.id} ${key} should remain native`)
+    }
+    assert.deepEqual(updates, [])
+    for (const [target, key] of [[vertical, 'ArrowRight'], [horizontal, 'ArrowDown'], [hidden, 'ArrowDown'], [empty, 'ArrowDown'], [child, 'r'], [child, '+'], [viewportElement, 'ArrowUp']]) {
+        assert.equal(press(target, key), false, `${target.id} ${key} should remain a crop edit`)
+    }
+    assert.equal(updates.length, 7)
+})
