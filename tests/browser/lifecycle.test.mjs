@@ -4505,3 +4505,98 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`pinch uses viewport-owned slotted contacts and excludes outside contacts (${entry})`, async page => {
+        await page.setViewportSize({ width: 700, height: 500 })
+        const session = await page.context().newCDPSession(page)
+        try {
+            for (const mode of ['open', 'closed']) {
+                for (const scenario of ['assigned', 'mixed', 'third-outside', 'unrelated', 'consumed', 'drag-handoff']) {
+                    const point = await page.evaluate(async ({ entry, mode, scenario }) => {
+                        const { Cropper, FreeShape } = await import(entry)
+                        document.querySelector('#result').style.display = 'none'
+                        const css = await fetch('/styles/cropper.css').then(response => response.text())
+                        const wrapper = document.body.appendChild(document.createElement('div'))
+                        wrapper.style.cssText = 'position:relative;width:640px;height:440px;margin:10px'
+                        const root = wrapper.attachShadow({ mode })
+                        const style = root.appendChild(document.createElement('style'))
+                        style.textContent = css
+                        const host = root.appendChild(document.createElement('main'))
+                        host.style.cssText = 'width:200px;height:200px'
+                        const outsideSlot = root.appendChild(document.createElement('slot'))
+                        outsideSlot.name = 'outside'
+                        outsideSlot.style.cssText = 'position:absolute;left:260px;top:0;width:120px;height:200px;display:block;touch-action:none'
+                        const outside = wrapper.appendChild(document.createElement('div'))
+                        outside.slot = 'outside'; outside.style.cssText = 'width:100%;height:100%;background:#ddd;touch-action:none'
+                        const assigned = wrapper.appendChild(document.createElement('div'))
+                        assigned.slot = 'surface'; assigned.style.cssText = 'width:100%;height:100%;background:#ddd;touch-action:none'
+                        let consume = false
+                        assigned.addEventListener('touchmove', event => { if (consume) event.preventDefault() }, { passive: false })
+                        const shape = new FreeShape()
+                        const strategy = {
+                            renderMask(_size, doc) {
+                                const mask = doc.createElement('div')
+                                mask.style.cssText = 'position:absolute;inset:0;pointer-events:auto;display:flex'
+                                const slot = mask.appendChild(doc.createElement('slot')); slot.name = 'surface'
+                                slot.style.cssText = 'display:block;width:50%;height:100%'
+                                const light = mask.appendChild(doc.createElement('div'))
+                                light.style.cssText = 'width:50%;height:100%;background:#eee'
+                                return mask
+                            },
+                            getClipRegion(size) { return shape.getClipRegion(size) }, update() {}, destroy() {},
+                        }
+                        const canvas = document.createElement('canvas'); canvas.width = canvas.height = 200
+                        const cropper = new Cropper({ source: canvas.toDataURL(), container: host, viewportSize: 200,
+                            shapeStrategy: strategy, interactions: scenario === 'drag-handoff' ? ['drag', 'pinch'] : ['pinch'] })
+                        await new Promise((resolve, reject) => {
+                            cropper.once('ready', resolve); cropper.once('error', ({ error }) => reject(error))
+                        })
+                        const events = []
+                        cropper.element.addEventListener('touchmove', event => {
+                            events.push({ trusted: event.isTrusted, prevented: event.defaultPrevented,
+                                assigned: [...event.touches].some(touch => touch.target === assigned && !cropper.element.contains(touch.target)),
+                                outside: [...event.touches].some(touch => touch.target === outside) })
+                        })
+                        window.pinchSlotFixture = { cropper, wrapper, events, setConsume(value) { consume = value } }
+                        const rect = cropper.element.getBoundingClientRect()
+                        return { x: rect.x, y: rect.y }
+                    }, { entry, mode, scenario })
+                    const touch = (type, positions) => session.send('Input.dispatchTouchEvent', {
+                        type, touchPoints: positions.map(([x, y], i) => ({ x: point.x + x, y: point.y + y, id: i + 1 })),
+                    })
+                    const read = () => page.evaluate(() => ({ transform: pinchSlotFixture.cropper.getTransform(), events: pinchSlotFixture.events }))
+                    const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${mode} ${scenario}: ${actual} vs ${expected}`)
+                    try {
+                        const assignedPair = ['assigned', 'consumed'].includes(scenario)
+                        const start = assignedPair ? [[25, 100], [75, 100]]
+                            : scenario === 'unrelated' ? [[50, 100], [300, 100]] : [[50, 100], [150, 100]]
+                        await touch('touchStart', start)
+                        if (scenario === 'third-outside') await touch('touchStart', [...start, [300, 100]])
+                        if (scenario === 'consumed') {
+                            await page.evaluate(() => pinchSlotFixture.setConsume(true))
+                            await touch('touchMove', [[15, 100], [85, 100]])
+                            assert.deepEqual((await read()).transform, { x: 0, y: 0, scale: 1, rotation: 0 })
+                            await page.evaluate(() => pinchSlotFixture.setConsume(false))
+                        }
+                        const moved = scenario === 'assigned' ? [[15, 100], [85, 100]]
+                            : scenario === 'consumed' ? [[20, 100], [80, 100]]
+                                : scenario === 'unrelated' ? [[40, 100], [320, 100]] : [[40, 100], [160, 100]]
+                        await touch('touchMove', scenario === 'third-outside' ? [...moved, [320, 100]] : moved)
+                        await touch('touchEnd', [])
+                        const { transform, events } = await read()
+                        const scale = scenario === 'unrelated' ? 1 : scenario === 'assigned' ? 1.4 : 1.2
+                        closeTo(transform.scale, scale)
+                        closeTo(transform.x, (assignedPair ? 50 : 100) * (1 - scale))
+                        closeTo(transform.y, 100 * (1 - scale))
+                        assert.ok(events.some(event => event.trusted && event.assigned && event.prevented === (scenario !== 'unrelated')))
+                        if (['third-outside', 'unrelated'].includes(scenario)) assert.ok(events.some(event => event.outside))
+                    } finally {
+                        await page.evaluate(() => { pinchSlotFixture.cropper.destroy(); pinchSlotFixture.wrapper.remove() })
+                    }
+                }
+            }
+        } finally { await session.detach() }
+    }, { hasTouch: true })
+}

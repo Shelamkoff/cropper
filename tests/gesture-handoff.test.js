@@ -631,3 +631,52 @@ test('a consumed active drag move advances only its physical point and a consume
     assert.deepEqual(transform, { x: 125, y: 100, scale: 2, rotation: 90 })
     assert.equal(updates.length, 4)
 })
+
+test('pinch admits only contacts in its viewport or its own assigned slots', t => {
+    for (const mode of ['open', 'closed']) {
+        const { window } = new JSDOM('<div id="host"><div slot="inside"><span></span></div><div slot="outside"></div></div>')
+        const host = window.document.querySelector('#host')
+        const root = host.attachShadow({ mode })
+        root.innerHTML = '<main><slot name="inside"></slot><div></div></main><slot name="outside"></slot>'
+        const viewport = root.querySelector('main')
+        const assigned = host.querySelector('span')
+        const light = viewport.querySelector('div')
+        const outside = host.querySelector('[slot=outside]')
+        assert.equal(viewport.contains(assigned), false)
+        assert.equal(viewport.contains(outside), false)
+        viewport.getBoundingClientRect = () => new window.DOMRect(0, 0, 200, 200)
+        let transform = { x: 0, y: 0, scale: 1, rotation: 0 }
+        const pinch = new PinchZoomHandler()
+        pinch.attach({
+            viewportElement: viewport, viewportSize: { width: 200, height: 200 },
+            limits: { minScale: .5, maxScale: 4, allowRotation: false },
+            getTransform: () => transform, setTransform: value => { transform = value },
+        })
+        t.after(() => { pinch.detach(); window.close() })
+        const point = (identifier, clientX, target) => ({ identifier, clientX, clientY: 100, target })
+        const send = (type, touches, consumed = false) => {
+            const event = new window.Event(type, { cancelable: true })
+            if (consumed) event.preventDefault()
+            viewport.dispatchEvent(Object.assign(event, { touches }))
+            return event.defaultPrevented
+        }
+        assert.equal(send('touchstart', [point(1, 50, assigned), point(3, 300, outside)]), false)
+        assert.equal(send('touchmove', [point(1, 40, assigned), point(3, 320, outside)]), false)
+        assert.equal(transform.scale, 1)
+        send('touchend', [])
+        assert.equal(send('touchstart', [point(1, 50, assigned), point(2, 150, light), point(3, 300, outside)]), true)
+        send('touchmove', [point(3, 500, outside), point(2, 170, light), point(1, 30, assigned)], true)
+        assert.equal(transform.scale, 1)
+        assert.equal(send('touchmove', [point(3, 20, outside), point(2, 160, light), point(1, 40, assigned)]), true)
+        assert.ok(Math.abs(transform.scale - 1.2) < 1e-10)
+        assert.ok(Math.abs(transform.x + 20) < 1e-10)
+        assert.ok(Math.abs(transform.y + 20) < 1e-10)
+        const left = point(1, 40, assigned), right = point(2, 160, light)
+        send('touchstart', [left, right, point(4, 80, assigned)])
+        send('touchmove', [point(4, 100, assigned), right, left])
+        assert.ok(Math.abs(transform.scale - 1.2) < 1e-10)
+        send('touchend', [point(4, 100, assigned), left])
+        send('touchmove', [left, point(4, 130, assigned)])
+        assert.ok(Math.abs(transform.scale - 1.8) < 1e-10)
+    }
+})

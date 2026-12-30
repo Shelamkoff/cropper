@@ -116,7 +116,7 @@ When `interactions` excludes both `drag` and `pinch` and no custom interactions 
 
 The keyboard-focusable crop area is exposed as a named group. Set `locale.viewportLabel` to localize its accessible name; missing or blank labels use “Image crop area”.
 
-When a native scrollable region in a custom mask is on the keyboard event’s composed path, its arrow keys remain native on its scrollable axis, including at the scroll boundary. The viewport keyboard controls, zoom and rotation remain available.
+When a native scrollable region in a custom mask is on the keyboard event’s composed path, its arrow keys remain native on its scrollable axis, including at the scroll boundary. The viewport keyboard controls, zoom and rotation remain available. Pinch gestures include contacts on content assigned to slots owned by the crop viewport, but exclude contacts in sibling slots or elsewhere in the document.
 
 In rectangular output, a circular crop fits the shorter side and is centered on the canvas. The surrounding area uses `fillColor`.
 

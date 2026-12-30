@@ -148,9 +148,20 @@ export class PinchZoomHandler {
     #measure(event, ctx) {
         // touches spans the document. The two contacts may start on
         // different descendants, so targetTouches is too narrow.
-        const touches = Array.from(event.touches).filter(touch =>
-            !touch.target || ctx.viewportElement.contains(touch.target),
-        )
+        const viewport = ctx.viewportElement
+        let assigned = null
+        const touches = Array.from(event.touches).filter(({ target }) => {
+            if (!target || viewport.contains(target)) return true
+            // A contact on assigned light DOM is delivered to the viewport
+            // through its slot, although contains() is false. Consult only
+            // slots in this viewport's own tree, not sibling slots or nested
+            // shadow roots. assignedSlot itself hides closed-root assignments.
+            assigned ??= viewport.getRootNode?.()?.host
+                ? Array.from(viewport.querySelectorAll('slot'))
+                    .flatMap(slot => slot.assignedNodes({ flatten: true }))
+                : []
+            return assigned.some(node => node === target || node.contains(target))
+        })
         if (touches.length < 2) return null
         // TouchList order is not stable. Keep the original pair when an
         // unrelated finger arrives, moves or leaves, then rebase on handoff.
