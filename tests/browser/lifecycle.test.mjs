@@ -4822,3 +4822,64 @@ for (const scope of ['main', 'open', 'closed', 'iframe']) {
         })
     }
 }
+
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser('renderer draws validated geometry from one captured read (' + entry + ')', async page => {
+        const results = await page.evaluate(async entry => {
+            const { Renderer, TransformState } = await import(entry)
+            const source = document.createElement('canvas')
+            source.width = 64
+            source.height = 48
+            const paint = source.getContext('2d')
+            for (const [color, x, y] of [['#f00', 0, 0], ['#0f0', 32, 0], ['#00f', 0, 24], ['#ff0', 32, 24]]) {
+                paint.fillStyle = color
+                paint.fillRect(x, y, 32, 24)
+            }
+            const image = new Image()
+            image.src = source.toDataURL()
+            await image.decode()
+            const expected = paint.getImageData(0, 0, 64, 48).data
+            const region = { type: 'rect', cx: 32, cy: 24, rx: 32, ry: 24 }
+            const transform = { x: 0, y: 0, scale: 1, rotation: 0 }
+            const outputConfig = { width: 64, height: 48, format: 'image/png' }
+            const outcomes = []
+            for (const [owner, field, changed] of [
+                ['transform', 'x', 8], ['transform', 'y', 6], ['transform', 'scale', 1.25], ['transform', 'rotation', 15],
+                ['region', 'cx', 40], ['region', 'cy', 30], ['region', 'rx', 24], ['region', 'ry', 18], ['region', 'type', 'circle'],
+                ['image', 'naturalWidth', 80], ['image', 'naturalHeight', 64],
+            ]) {
+                let reads = 0
+                const record = owner === 'transform' ? transform : owner === 'region' ? region : image
+                const initial = record[field]
+                const get = () => ++reads === 1 ? initial : changed
+                let state = new TransformState(), clip = region
+                if (owner === 'transform') {
+                    class State extends TransformState { get [field]() { return get() } }
+                    state = new State()
+                } else if (owner === 'region') {
+                    clip = { ...region, get [field]() { return get() } }
+                } else Object.defineProperty(image, field, { get, configurable: true })
+                try {
+                    const blob = await new Renderer().render({ image, transform: state, clipRegion: clip, fitScale: 1, outputConfig })
+                    const bitmap = await createImageBitmap(blob)
+                    const out = document.createElement('canvas')
+                    out.width = bitmap.width
+                    out.height = bitmap.height
+                    const context = out.getContext('2d')
+                    context.drawImage(bitmap, 0, 0)
+                    bitmap.close()
+                    const pixels = context.getImageData(0, 0, out.width, out.height).data
+                    const differingChannels = pixels.reduce((count, value, index) => count + (value !== expected[index]), 0)
+                    outcomes.push({ field, reads, differingChannels, dimensions: [out.width, out.height], type: blob.type })
+                } finally {
+                    if (owner === 'image') delete image[field]
+                }
+            }
+            return outcomes
+        }, entry)
+        assert.deepEqual(results, [
+            'x', 'y', 'scale', 'rotation', 'cx', 'cy', 'rx', 'ry', 'type', 'naturalWidth', 'naturalHeight',
+        ].map(field => ({ field, reads: 1, differingChannels: 0, dimensions: [64, 48], type: 'image/png' })))
+    })
+}

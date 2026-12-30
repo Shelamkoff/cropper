@@ -97,3 +97,73 @@ test('renderer defaults output height to the same width snapshot', async () => {
     assert.deepEqual(result, { width: 24, height: 24 })
     assert.equal(reads, 1)
 })
+
+test('renderer validates and draws the same captured geometry', async () => {
+    const reads = {}
+    const record = (initial, changed) => {
+        const prototype = {}
+        for (const [field, value] of Object.entries(initial)) {
+            Object.defineProperty(prototype, field, {
+                get() {
+                    reads[field] = (reads[field] ?? 0) + 1
+                    return reads[field] === 1 ? value : changed[field]
+                },
+            })
+        }
+        return Object.create(prototype)
+    }
+    const calls = []
+    const context = {
+        save() {}, restore() {}, fillRect() {},
+        translate(...args) { calls.push(['translate', ...args]) },
+        scale(...args) { calls.push(['scale', ...args]) },
+        drawImage(_image, ...args) { calls.push(['drawImage', ...args]) },
+        rotate(...args) { calls.push(['rotate', ...args]) },
+    }
+    const blob = new Blob(['fixture'], { type: 'image/png' })
+    const canvas = {
+        getContext: () => context,
+        toBlob(callback) { callback(blob) },
+    }
+    const actual = await new Renderer().render({
+        ownerDocument: { createElement: () => canvas },
+        image: record({ naturalWidth: 80, naturalHeight: 40 }, { naturalWidth: 160, naturalHeight: 80 }),
+        transform: record({ x: 6, y: 8, scale: 1.25, rotation: 0 }, { x: 12, y: 16, scale: 2, rotation: 30 }),
+        clipRegion: record({ type: 'rect', cx: 30, cy: 20, rx: 30, ry: 20 }, { type: 'rect', cx: 60, cy: 40, rx: 60, ry: 40 }),
+        fitScale: 1,
+        outputConfig: { width: 60, height: 40, format: 'image/png' },
+    })
+    assert.equal(actual, blob)
+    assert.deepEqual(calls, [
+        ['translate', 30, 20], ['scale', 1, 1], ['drawImage', -24, -12, 100, 50],
+    ])
+    assert.deepEqual(reads, Object.fromEntries(
+        ['naturalWidth', 'naturalHeight', 'type', 'cx', 'cy', 'rx', 'ry', 'x', 'y', 'scale', 'rotation'].map(field => [field, 1]),
+    ))
+})
+
+test('renderer rejects initially invalid geometry without re-reading it or allocating a canvas', async () => {
+    const base = {
+        image: { naturalWidth: 80, naturalHeight: 40 },
+        transform: { x: 0, y: 0, scale: 1, rotation: 0 },
+        clipRegion: { type: 'rect', cx: 40, cy: 20, rx: 40, ry: 20 },
+        fitScale: 1,
+        outputConfig: { width: 80, height: 40, format: 'image/png' },
+    }
+    for (const [owner, field, invalid] of [
+        ['image', 'naturalWidth', 0], ['image', 'naturalHeight', NaN],
+        ['clipRegion', 'type', 'unknown'], ['clipRegion', 'rx', 0], ['clipRegion', 'ry', -1],
+        ['clipRegion', 'cx', NaN], ['clipRegion', 'cy', Infinity],
+        ['transform', 'scale', 0], ['transform', 'rotation', NaN],
+        ['transform', 'x', Infinity], ['transform', 'y', NaN],
+    ]) {
+        let reads = 0, allocated = 0
+        const options = { ...base, [owner]: { ...base[owner] },
+            ownerDocument: { createElement() { allocated++; throw new Error('unexpected allocation') } } }
+        Object.defineProperty(options[owner], field, { get() { return ++reads === 1 ? invalid : base[owner][field] } })
+        const error = owner === 'image' ? RangeError : TypeError
+        await assert.rejects(new Renderer().render(options), error)
+        assert.equal(reads, 1)
+        assert.equal(allocated, 0)
+    }
+})

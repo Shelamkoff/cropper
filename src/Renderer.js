@@ -57,16 +57,20 @@ export class Renderer {
         if (!Number.isFinite(fitScale) || fitScale <= 0) {
             throw new RangeError('fitScale must be a positive finite number')
         }
-        if (![image.naturalWidth, image.naturalHeight].every((value) => Number.isFinite(value) && value > 0)) {
+        // Validate the same geometry that this invocation will draw. Structural
+        // accessors can change between reads, even within a synchronous render.
+        const { naturalWidth, naturalHeight } = image
+        if (![naturalWidth, naturalHeight].every((value) => Number.isFinite(value) && value > 0)) {
             throw new RangeError('Image dimensions must be positive finite numbers')
         }
-        if (!['circle', 'rect'].includes(clipRegion.type)
-            || ![clipRegion.cx, clipRegion.cy, clipRegion.rx, clipRegion.ry].every(Number.isFinite)
-            || clipRegion.rx <= 0 || clipRegion.ry <= 0) {
+        const { type } = clipRegion
+        if (!['circle', 'rect'].includes(type)) throw new TypeError('Invalid clip region')
+        const { cx, cy, rx, ry } = clipRegion
+        if (![cx, cy, rx, ry].every(Number.isFinite) || rx <= 0 || ry <= 0) {
             throw new TypeError('Invalid clip region')
         }
-        if (![transform.x, transform.y, transform.scale, transform.rotation].every(Number.isFinite)
-            || transform.scale <= 0) {
+        const { x: sourceX, y: sourceY, scale, rotation } = transform
+        if (![sourceX, sourceY, scale, rotation].every(Number.isFinite) || scale <= 0) {
             throw new TypeError('Invalid transform')
         }
 
@@ -84,26 +88,26 @@ export class Renderer {
         try {
             // Align the centre of the output with the centre of the preview.
             ctx.translate(outW / 2, outH / 2)
-            if (clipRegion.type === 'circle') {
+            if (type === 'circle') {
                 const outputRadius = Math.min(outW, outH) / 2
                 ctx.beginPath()
                 ctx.arc(0, 0, outputRadius, 0, Math.PI * 2)
                 ctx.clip()
-                const scale = outputRadius / Math.min(clipRegion.rx, clipRegion.ry)
-                ctx.scale(scale, scale)
+                const outputScale = outputRadius / Math.min(rx, ry)
+                ctx.scale(outputScale, outputScale)
             } else {
-                ctx.scale(outW / (clipRegion.rx * 2), outH / (clipRegion.ry * 2))
+                ctx.scale(outW / (rx * 2), outH / (ry * 2))
             }
 
             // Apply the viewport-to-output scale after rotating in viewport space.
-            const imgW = image.naturalWidth * fitScale * transform.scale
-            const imgH = image.naturalHeight * fitScale * transform.scale
-            const x = transform.x - clipRegion.cx
-            const y = transform.y - clipRegion.cy
-            if (transform.rotation !== 0) {
+            const imgW = naturalWidth * fitScale * scale
+            const imgH = naturalHeight * fitScale * scale
+            const x = sourceX - cx
+            const y = sourceY - cy
+            if (rotation !== 0) {
                 // Rotate around image top-left to match CSS transform-origin: 0 0
                 ctx.translate(x, y)
-                ctx.rotate(degToRad(transform.rotation))
+                ctx.rotate(degToRad(rotation))
                 ctx.drawImage(image, 0, 0, imgW, imgH)
             } else {
                 ctx.drawImage(image, x, y, imgW, imgH)

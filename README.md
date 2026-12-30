@@ -171,6 +171,8 @@ Implement `IShapeStrategy` to supply a custom mask and clip region. Implement `I
 
 `TransformState.equals(other)` compares immutable stored values for states from the same module. It also compares public coordinates of compatible states from independently evaluated package copies or iframe modules.
 
+The exported `Renderer.render()` reads each image dimension, clip-region field and transform coordinate once for validation and drawing within the same invocation.
+
 The standalone `Toolbar.onAction` callback receives the toolbar as its `this` value, unlike Cropper event listeners. Arrow functions and bound callbacks retain their own receiver semantics; bind a method that needs another owner.
 
 ## Validation, limits, and security

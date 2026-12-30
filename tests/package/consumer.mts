@@ -1,7 +1,7 @@
 import '@shelamkoff/cropper/styles.css'
 import {
-  Cropper, CropperDialog, Toolbar, TransformState, cropperStylesUrl,
-  type CropperOptions, type CropperDialogState, type Transform,
+  Cropper, CropperDialog, Renderer, Toolbar, TransformState, cropperStylesUrl,
+  type ClipRegion, type CropperOptions, type CropperDialogState, type Transform,
 } from '@shelamkoff/cropper'
 
 const source = new Image()
@@ -101,3 +101,18 @@ const compatibleState = {
   toPlain: ownState.toPlain.bind(ownState),
 } satisfies TransformState
 ownState.equals(compatibleState) satisfies boolean
+
+
+// Renderer accepts the public structural geometry interfaces, including getters.
+const accessorState = { ...compatibleState, get x() { return 12 } } satisfies TransformState
+const accessorClip = {
+  get type() { return 'rect' as const },
+  get cx() { return 32 },
+  get cy() { return 24 },
+  get rx() { return 32 },
+  get ry() { return 24 },
+} satisfies ClipRegion
+await new Renderer().render({
+  image: source, transform: accessorState, clipRegion: accessorClip,
+  fitScale: 1, outputConfig: { width: 64, height: 48, format: 'image/png' },
+}) satisfies Blob
