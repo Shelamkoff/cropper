@@ -1,7 +1,7 @@
 import '@shelamkoff/cropper/styles.css'
 import {
   Cropper, CropperDialog, Renderer, Toolbar, TransformState, cropperStylesUrl,
-  type ClipRegion, type CropperOptions, type CropperDialogState, type Transform,
+  type ClipRegion, type CropperOptions, type CropperDialogState, type IInteractionHandler, type Transform,
 } from '@shelamkoff/cropper'
 
 const source = new Image()
@@ -116,3 +116,18 @@ await new Renderer().render({
   image: source, transform: accessorState, clipRegion: accessorClip,
   fitScale: 1, outputConfig: { width: 64, height: 48, format: 'image/png' },
 }) satisfies Blob
+
+
+// Cropper-owned interaction readers return ordinary, locally mutable values.
+const snapshotReader: IInteractionHandler = {
+  enabled: true,
+  attach(context) {
+    const size = context.viewportSize
+    const limits = context.limits
+    size.width /= 2
+    limits.maxScale = 1.5
+    context.setTransform({ ...context.getTransform(), x: size.width, scale: limits.maxScale })
+  },
+  detach() {},
+}
+new Cropper({ source, customInteractions: [snapshotReader] }).destroy()

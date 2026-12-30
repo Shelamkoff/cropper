@@ -4952,3 +4952,110 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser('custom interaction context snapshots preserve actual crop geometry (' + entry + ')', async page => {
+        await page.evaluate(async entry => {
+            const { Cropper } = await import(entry)
+            const source = document.createElement('canvas')
+            source.width = 64
+            source.height = 48
+            const paint = source.getContext('2d')
+            paint.fillStyle = '#ff0000'
+            paint.fillRect(0, 0, 32, 48)
+            paint.fillStyle = '#0000ff'
+            paint.fillRect(32, 0, 32, 48)
+            const host = document.createElement('main')
+            host.className = 'oe-cropper-container'
+            host.style.width = '64px'
+            document.body.append(host)
+            const contexts = []
+            const handler = () => ({ enabled: true, attach(ctx) { contexts.push(ctx) }, detach() {} })
+            const cropper = new Cropper({
+                source: source.toDataURL(), container: host, viewportSize: { width: 64, height: 48 },
+                shape: { type: 'free' }, interactions: [], limits: { minScale: .5, maxScale: 2, allowRotation: true },
+                output: { width: 64, height: 48, format: 'image/png' },
+                customInteractions: [handler(), handler()],
+            })
+            await new Promise((resolve, reject) => {
+                cropper.once('ready', resolve)
+                cropper.once('error', ({ error }) => reject(error))
+            })
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            const changes = []
+            cropper.on('change', ({ transform }) => changes.push(transform))
+            const [first, second] = contexts
+            const size = first.viewportSize
+            const limits = first.limits
+            const imageSize = first.imageSize
+            const transform = first.getTransform()
+            size.width = 32
+            limits.maxScale = .75
+            limits.allowRotation = false
+            imageSize.width = 8
+            transform.x = 100
+            const read = () => ({
+                sizes: [first.viewportSize, second.viewportSize],
+                limits: [first.limits, second.limits],
+                images: [first.imageSize, second.imageSize],
+                transform: cropper.getTransform(),
+                preview: [cropper.element.clientWidth, cropper.element.clientHeight],
+                local: { size, limits, imageSize, transform },
+                changes: [...changes],
+            })
+            window.contextSnapshotProbe = { cropper, host, read, first, source }
+        }, entry)
+        try {
+            const read = () => page.evaluate(() => window.contextSnapshotProbe.read())
+            const limits = { minScale: .5, maxScale: 2, allowRotation: true }
+            const originalSize = { width: 64, height: 48 }
+            const initial = await read()
+            assert.deepEqual(initial.sizes, [originalSize, originalSize])
+            assert.deepEqual(initial.limits, [limits, limits])
+            assert.deepEqual(initial.images, [originalSize, originalSize])
+            assert.deepEqual(initial.transform, { x: 0, y: 0, scale: 1, rotation: 0 })
+            assert.deepEqual(initial.preview, [64, 48])
+            assert.deepEqual(initial.changes, [])
+            const pixels = await page.evaluate(async () => {
+                const { cropper, source } = window.contextSnapshotProbe
+                const blob = await cropper.crop()
+                const bitmap = await createImageBitmap(blob)
+                const output = document.createElement('canvas')
+                output.width = bitmap.width
+                output.height = bitmap.height
+                const context = output.getContext('2d')
+                context.drawImage(bitmap, 0, 0)
+                bitmap.close()
+                const expected = source.getContext('2d').getImageData(0, 0, 64, 48).data
+                const actual = context.getImageData(0, 0, 64, 48).data
+                return { size: [output.width, output.height],
+                    differences: actual.reduce((count, value, index) => count + (value !== expected[index]), 0),
+                    changes: window.contextSnapshotProbe.read().changes }
+            })
+            assert.deepEqual(pixels, { size: [64, 48], differences: 0, changes: [] })
+            await page.evaluate(() => {
+                const { first } = window.contextSnapshotProbe
+                first.setTransform({ x: 2, y: 3, scale: 1.5, rotation: 20 })
+            })
+            assert.deepEqual((await read()).transform, { x: 2, y: 3, scale: 1.5, rotation: 20 })
+            await page.evaluate(() => { window.contextSnapshotProbe.host.style.width = '48px' })
+            await page.waitForFunction(() => window.contextSnapshotProbe.read().sizes.every(size => size.width === 48))
+            const resized = await read()
+            assert.deepEqual(resized.sizes, [{ width: 48, height: 48 }, { width: 48, height: 48 }])
+            assert.deepEqual(resized.preview, [48, 48])
+            assert.deepEqual(resized.limits, [limits, limits])
+            assert.deepEqual(resized.local, {
+                size: { width: 32, height: 48 }, limits: { minScale: .5, maxScale: .75, allowRotation: false },
+                imageSize: { width: 8, height: 48 }, transform: { x: 100, y: 0, scale: 1, rotation: 0 },
+            })
+        } finally {
+            await page.evaluate(() => {
+                const { cropper, host } = window.contextSnapshotProbe
+                cropper.destroy()
+                host.remove()
+                delete window.contextSnapshotProbe
+            })
+        }
+    })
+}

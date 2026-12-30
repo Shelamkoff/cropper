@@ -167,7 +167,7 @@ Event listeners are called without an owning object (strict functions receive `t
 
 ## Extension contracts
 
-Implement `IShapeStrategy` to supply a custom mask and clip region. Implement `IInteractionHandler` to add input behavior; `attach(context)` receives transform access, viewport and image sizes, limits, and the viewport element, while `detach()` must release every owned resource. Built-in implementations are exported as examples: `CircleShape`, `RectangleShape`, `FreeShape`, `DragHandler`, `WheelZoomHandler`, `PinchZoomHandler`, and `KeyboardHandler`.
+Implement `IShapeStrategy` to supply a custom mask and clip region. Implement `IInteractionHandler` to add input behavior; `attach(context)` receives transform access, viewport and image sizes, limits, and the viewport element, while `detach()` must release every owned resource. Size and limit reads from a Cropper-owned interaction context return independent, mutable value snapshots of current state; editing a returned object does not change the cropper. Use `setTransform()` for transform updates. Built-in implementations are exported as examples: `CircleShape`, `RectangleShape`, `FreeShape`, `DragHandler`, `WheelZoomHandler`, `PinchZoomHandler`, and `KeyboardHandler`.
 
 `TransformState.equals(other)` compares immutable stored values for states from the same module. It also compares public coordinates of compatible states from independently evaluated package copies or iframe modules.
 

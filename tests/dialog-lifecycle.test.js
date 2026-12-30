@@ -1417,3 +1417,35 @@ test('toolbar reads each consumed structural limit once and rejects the first in
         assert.equal(count, 1)
     }
 })
+
+test('cropper interaction contexts expose detached size and limit snapshots', async t => {
+    const doc = decodedImagePage(t)
+    const contexts = []
+    const handler = () => ({ enabled: true, attach(ctx) { contexts.push(ctx) }, detach() {} })
+    const cropper = new Cropper({
+        ownerDocument: doc, source: 'portrait.png', viewportSize: { width: 200, height: 100 },
+        interactions: [], limits: { minScale: .5, maxScale: 2, allowRotation: true },
+        customInteractions: [handler(), handler()],
+    })
+    t.after(() => cropper.destroy())
+    await waitForReady(cropper)
+    const [first, second] = contexts
+    const localSize = first.viewportSize
+    const localLimits = first.limits
+    localSize.width = 20
+    localLimits.maxScale = .75
+    localLimits.allowRotation = false
+    const expectedSize = { width: 200, height: 100 }
+    const expectedLimits = { minScale: .5, maxScale: 2, allowRotation: true }
+    assert.deepEqual(first.viewportSize, expectedSize)
+    assert.deepEqual(second.viewportSize, expectedSize)
+    assert.deepEqual(first.limits, expectedLimits)
+    assert.deepEqual(second.limits, expectedLimits)
+    assert.notEqual(first.viewportSize, first.viewportSize)
+    assert.notEqual(first.limits, first.limits)
+    assert.deepEqual(localSize, { width: 20, height: 100 })
+    assert.deepEqual(localLimits, { minScale: .5, maxScale: .75, allowRotation: false })
+    first.setTransform({ x: 10, y: 7, scale: 1.5, rotation: 20 })
+    assert.deepEqual(cropper.getTransform(), { x: 10, y: 7, scale: 1.5, rotation: 20 })
+    assert.deepEqual(second.getTransform(), cropper.getTransform())
+})

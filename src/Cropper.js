@@ -364,13 +364,13 @@ export class Cropper {
             getTransform: () => cropper.#state.toPlain(),
             setTransform: (t) => cropper.setTransform(t),
             get viewportElement() { return viewportElement },
-            get viewportSize() { return cropper.#viewportSize },
+            get viewportSize() { return { ...cropper.#viewportSize } },
             get imageSize() {
                 return cropper.#image
                     ? { width: cropper.#image.naturalWidth, height: cropper.#image.naturalHeight }
                     : { width: 0, height: 0 }
             },
-            get limits() { return cropper.#limits },
+            get limits() { return { ...cropper.#limits } },
         }
     }
 

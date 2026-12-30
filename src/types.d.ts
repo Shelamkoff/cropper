@@ -56,8 +56,11 @@ export interface InteractionContext {
     getTransform(): Transform
     setTransform(t: Transform): void
     readonly viewportElement: HTMLElement
+    /** Snapshot of the current measured viewport size. */
     readonly viewportSize: Size
+    /** Snapshot of the current owned image size. */
     readonly imageSize: Size
+    /** Snapshot of the configured transform limits. */
     readonly limits: TransformLimits
 }
 
