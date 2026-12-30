@@ -311,36 +311,38 @@ test('a silently refused pointer capture cannot strand a drag or pan on hover', 
     assert.deepEqual(updates, [{ x: 5, y: 0, scale: 1, rotation: 0 }])
 })
 
-test('releasing the primary mouse button during a chord stops panning before pointerup', t => {
-    const { window } = new JSDOM('<main></main>')
-    const viewport = window.document.querySelector('main')
-    viewport.getBoundingClientRect = () => new window.DOMRect(0, 0, 200, 200)
-    let captured = false
-    viewport.setPointerCapture = () => { captured = true }
-    viewport.hasPointerCapture = () => captured
-    viewport.releasePointerCapture = () => { captured = false }
-    const drag = new DragHandler()
-    const updates = []
-    drag.attach({
-        viewportElement: viewport,
-        getTransform: () => ({ x: 0, y: 0, scale: 1, rotation: 0 }),
-        setTransform: value => updates.push(value.x),
+for (const pointerType of ['mouse', 'pen']) {
+    test(`releasing the primary ${pointerType} button during a chord stops panning before pointerup`, t => {
+        const { window } = new JSDOM('<main></main>')
+        const viewport = window.document.querySelector('main')
+        viewport.getBoundingClientRect = () => new window.DOMRect(0, 0, 200, 200)
+        let captured = false
+        viewport.setPointerCapture = () => { captured = true }
+        viewport.hasPointerCapture = () => captured
+        viewport.releasePointerCapture = () => { captured = false }
+        const drag = new DragHandler()
+        const updates = []
+        drag.attach({
+            viewportElement: viewport,
+            getTransform: () => ({ x: 0, y: 0, scale: 1, rotation: 0 }),
+            setTransform: value => updates.push(value.x),
+        })
+        t.after(() => { drag.detach(); window.close() })
+        const send = (type, buttons, clientX) => viewport.dispatchEvent(Object.assign(
+            new window.MouseEvent(type, { buttons, clientX, cancelable: true }),
+            { pointerId: 7, pointerType },
+        ))
+        send('pointerdown', 1, 10)
+        send('pointermove', 3, 15)
+        send('pointermove', 2, 20)
+        send('pointermove', 2, 30)
+        assert.deepEqual(updates, [5])
+        assert.equal(captured, false)
+        send('pointerdown', 1, 40)
+        send('pointermove', 1, 50)
+        assert.deepEqual(updates, [5, 10])
     })
-    t.after(() => { drag.detach(); window.close() })
-    const send = (type, buttons, clientX) => viewport.dispatchEvent(Object.assign(
-        new window.MouseEvent(type, { buttons, clientX, cancelable: true }),
-        { pointerId: 7, pointerType: 'mouse' },
-    ))
-    send('pointerdown', 1, 10)
-    send('pointermove', 3, 15)
-    send('pointermove', 2, 20)
-    send('pointermove', 2, 30)
-    assert.deepEqual(updates, [5])
-    assert.equal(captured, false)
-    send('pointerdown', 1, 40)
-    send('pointermove', 1, 50)
-    assert.deepEqual(updates, [5, 10])
-})
+}
 
 test('disabling drag inside capture setup cancels a late capture without taking the press', t => {
     const { window } = new JSDOM('<main></main>')

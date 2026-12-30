@@ -139,9 +139,9 @@ testInBrowser('the demo logs an uploaded file name literally', async page => {
     assert.equal(JSON.parse(data).name, name)
 })
 
-async function mountInteractiveCropper(page, output) {
-    await page.evaluate(async output => {
-        const { Cropper } = await import('/src/index.js')
+async function mountInteractiveCropper(page, output, modulePath = '/src/index.js') {
+    await page.evaluate(async ({ output, modulePath }) => {
+        const { Cropper } = await import(modulePath)
         const source = document.createElement('canvas')
         source.width = source.height = 100
         const container = document.createElement('div')
@@ -156,7 +156,7 @@ async function mountInteractiveCropper(page, output) {
             cropper.once('error', ({ error }) => reject(error))
         })
         window.interactiveCropper = cropper
-    }, output)
+    }, { output, modulePath })
     return page.locator('#interactive-cropper .oe-cropper-viewport')
 }
 
@@ -302,6 +302,47 @@ testInBrowser('a drag ends when another element takes pointer capture and a new 
     await page.mouse.up()
     assert.deepEqual(await state(), { x: 0, y: 0, scale: 1, rotation: 0 })
 })
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`releasing a pen tip during a barrel-button chord stops native panning (${modulePath})`, async page => {
+        const viewport = await mountInteractiveCropper(page, undefined, modulePath)
+        const { x, y } = await viewport.boundingBox()
+        await viewport.evaluate(el => {
+            window.penEvents = []
+            for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+                el.addEventListener(type, event => {
+                    if (event.pointerType === 'pen') window.penEvents.push([event.type, event.buttons, event.isTrusted])
+                })
+            }
+        })
+        const session = await page.context().newCDPSession(page)
+        const send = (type, dx, button, buttons) => session.send('Input.dispatchMouseEvent', {
+            type, x: x + dx, y: y + 50, button, buttons, pointerType: 'pen',
+            force: buttons & 1 ? 0.6 : 0,
+        })
+        const read = () => page.evaluate(() => window.interactiveCropper.getTransform())
+        try {
+            await send('mousePressed', 30, 'left', 1)
+            await send('mouseMoved', 40, 'none', 1)
+            await send('mousePressed', 40, 'right', 3)
+            await send('mouseMoved', 45, 'none', 3)
+            const contact = await read()
+            assert.deepEqual(contact, { x: 15, y: 0, scale: 1, rotation: 0 })
+            await send('mouseReleased', 45, 'left', 2)
+            await send('mouseMoved', 70, 'none', 2)
+            const after = await read()
+            const events = await page.evaluate(() => window.penEvents)
+            assert.ok(events.some(([type, buttons, trusted]) => type === 'pointermove' && buttons === 2 && trusted), JSON.stringify(events))
+            assert.ok(events.every(([, , trusted]) => trusted))
+            assert.deepEqual(after, contact)
+            await send('mouseReleased', 70, 'right', 0)
+            await send('mousePressed', 70, 'left', 1)
+            await send('mouseMoved', 80, 'none', 1)
+            await send('mouseReleased', 80, 'left', 0)
+            assert.deepEqual(await read(), { x: 25, y: 0, scale: 1, rotation: 0 })
+        } finally { await session.detach() }
+    })
+}
 
 testInBrowser('a two-finger pinch keeps the image point at the touch midpoint stable', async page => {
     const viewport = await mountInteractiveCropper(page)

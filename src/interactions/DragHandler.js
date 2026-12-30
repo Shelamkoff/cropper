@@ -98,7 +98,7 @@ export class DragHandler {
             element: ctx.viewportElement,
             pointerId: e.pointerId,
             // Some synthetic pointer streams do not supply a button mask.
-            trackButtons: e.pointerType === 'mouse' && (e.buttons & 1) !== 0,
+            trackButtons: (e.pointerType === 'mouse' || e.pointerType === 'pen') && (e.buttons & 1) !== 0,
         }
         this.#drag = drag
         const point = viewportCoordinates(ctx)(e)
@@ -132,7 +132,8 @@ export class DragHandler {
     #handleMove(e) {
         const drag = this.#drag
         if (!drag || !this.#ctx || e.pointerId !== drag.pointerId) return
-        // With multiple mouse buttons held, pointerup only fires for the last release.
+        // A mouse-button or pen-tip release can leave a secondary button
+        // pressed, so pointerup may not fire until the final release.
         if (drag.trackButtons && (e.buttons & 1) === 0) {
             this.#cancelDrag()
             return
