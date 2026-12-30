@@ -2,6 +2,7 @@ import { viewportCoordinates } from './coordinates.js'
 
 const POINTER_CONTROL = [
     'button', 'input', 'textarea', 'select', 'option', 'label', 'a[href]', 'summary',
+    'audio[controls]', 'video[controls]',
     '[contenteditable]:not([contenteditable="false"])',
     '[role="button"]', '[role="link"]', '[role="checkbox"]', '[role="radio"]',
     '[role="switch"]', '[role="textbox"]', '[role="searchbox"]', '[role="slider"]',

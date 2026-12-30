@@ -3514,3 +3514,106 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         ])
     })
 }
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) for (const tag of ['audio', 'video']) {
+    testInBrowser(`native media masks retain pointer ownership (${tag}, ${modulePath})`, async page => {
+        await page.evaluate(async ({ modulePath, tag }) => {
+            const { Cropper, FreeShape } = await import(modulePath)
+            let videoURL = null
+            if (tag === 'video') {
+                const frames = document.createElement('canvas')
+                frames.width = 160; frames.height = 90
+                const paint = frames.getContext('2d')
+                paint.fillStyle = 'green'; paint.fillRect(0, 0, 160, 90)
+                const stream = frames.captureStream(20)
+                const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' })
+                const chunks = []
+                recorder.ondataavailable = event => chunks.push(event.data)
+                const done = new Promise((resolve, reject) => {
+                    recorder.onstop = resolve; recorder.onerror = reject
+                })
+                recorder.start()
+                const timer = setInterval(() => {
+                    paint.fillStyle = paint.fillStyle === '#008000' ? 'blue' : 'green'
+                    paint.fillRect(0, 0, 160, 90)
+                }, 45)
+                try {
+                    await new Promise(resolve => setTimeout(resolve, 600))
+                    recorder.stop()
+                    await done
+                    videoURL = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }))
+                    window.mediaPointerURL = videoURL
+                } finally {
+                    clearInterval(timer)
+                    stream.getTracks().forEach(track => track.stop())
+                }
+            }
+            class MediaMask extends FreeShape {
+                renderMask(size, doc) {
+                    const mask = super.renderMask(size, doc)
+                    const media = mask.appendChild(doc.createElement(tag))
+                    media.controls = true
+                    media.style.cssText = 'position:absolute;top:20px;left:20px;width:300px;pointer-events:auto;'
+                    if (tag === 'video') {
+                        media.style.height = '180px'
+                        media.src = videoURL
+                    } else {
+                        const wav = new Uint8Array(44 + 8000).fill(128)
+                        wav.set([82,73,70,70,100,31,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                            1,0,1,0,64,31,0,0,64,31,0,0,1,0,8,0,100,97,116,97,64,31,0,0])
+                        media.src = 'data:audio/wav;base64,' + btoa(String.fromCharCode(...wav))
+                    }
+                    return mask
+                }
+            }
+            const cropper = new Cropper({
+                source: document.createElement('canvas').toDataURL(), container: document.body,
+                shapeStrategy: new MediaMask(), interactions: ['drag'],
+            })
+            window.mediaPointerCropper = cropper
+            await new Promise((resolve, reject) => {
+                cropper.once('ready', resolve)
+                cropper.once('error', ({ error }) => reject(error))
+            })
+        }, { modulePath, tag })
+        try {
+            const read = () => page.evaluate(() => window.mediaPointerCropper.getTransform())
+            const media = page.locator(tag + '[controls]')
+            await page.waitForFunction(tag => document.querySelector(tag + '[controls]').readyState >= 2, tag)
+            const box = await media.boundingBox()
+            const x = box.x + 120
+            const y = tag === 'video' ? box.y + 70 : box.y + box.height - 18
+            assert.equal(await page.evaluate(({ x, y, tag }) => document.elementFromPoint(x, y)?.localName === tag,
+                { x, y, tag }), true)
+            const initial = await read()
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            await page.mouse.move(x + 45, y, { steps: 4 })
+            const during = await read()
+            await page.mouse.up()
+            assert.deepEqual(during, initial)
+            assert.deepEqual(await read(), initial)
+
+            const viewport = await page.locator('.oe-cropper-viewport').boundingBox()
+            const px = viewport.x + 80, py = viewport.y + viewport.height - 25
+            await page.mouse.move(px, py)
+            await page.mouse.down()
+            await page.mouse.move(px + 30, py)
+            await page.mouse.up()
+            assert.equal((await read()).x, initial.x + 30)
+            if (tag === 'video') {
+                // A video used only as decorative mask content is not a
+                // native controller, so ordinary panning still works.
+                await media.evaluate(element => { element.controls = false })
+                await page.mouse.move(x, y)
+                await page.mouse.down()
+                await page.mouse.move(x + 25, y)
+                await page.mouse.up()
+                assert.equal((await read()).x, initial.x + 55)
+            }
+        } finally { await page.evaluate(() => {
+            window.mediaPointerCropper.destroy()
+            if (window.mediaPointerURL) URL.revokeObjectURL(window.mediaPointerURL)
+        }) }
+    })
+}

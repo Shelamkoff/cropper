@@ -475,6 +475,7 @@ test('drag leaves custom native and ARIA controls in the viewport in charge of t
         '<button><span>Action</span></button>',
         '<input type="text">', '<input type="range">', '<textarea></textarea>',
         '<select><option>Choice</option></select>', '<label><span>Label</span></label>',
+        '<audio controls></audio>', '<video controls></video>',
         '<a href="#target"><span>Link</span></a>', '<summary>More</summary>',
         '<div contenteditable="true"><span>Text</span></div>',
         '<div role="button"><span>Custom</span></div>',
@@ -520,6 +521,12 @@ test('drag leaves custom native and ARIA controls in the viewport in charge of t
     send(decorative, 'pointermove', 2, 40)
     send(decorative, 'pointerup', 2, 40)
     assert.deepEqual(changes, [{ x: 30, y: 0, scale: 1, rotation: 0 }])
+    assert.equal(captures.size, 0)
+    const decorativeVideo = mask.appendChild(window.document.createElement('video'))
+    assert.equal(send(decorativeVideo, 'pointerdown', 3, 10), true)
+    send(decorativeVideo, 'pointermove', 3, 40)
+    send(decorativeVideo, 'pointerup', 3, 40)
+    assert.equal(transform.x, 60)
     assert.equal(captures.size, 0)
 })
 
