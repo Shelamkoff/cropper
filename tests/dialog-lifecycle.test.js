@@ -1369,3 +1369,51 @@ test('independent dialog modules share one document stack and release its listen
     assert.equal(listeners.size, 0)
     assert.deepEqual(Object.getOwnPropertySymbols(doc), originalSymbols)
 })
+
+test('standalone toolbar captures the range it uses to clamp scale updates', t => {
+    const doc = page(t)
+    const limits = { minScale: .5, maxScale: 2, allowRotation: false }
+    const first = new Toolbar({ ownerDocument: doc, limits })
+    t.after(() => first.destroy())
+    Object.assign(limits, { minScale: 1.5, maxScale: 4, allowRotation: true })
+    const second = new Toolbar({ ownerDocument: doc, limits })
+    t.after(() => second.destroy())
+    first.updateScale(.75)
+    second.updateScale(3)
+    const a = first.element.querySelector('input[type="range"]')
+    const b = second.element.querySelector('input[type="range"]')
+    assert.deepEqual([a.min, a.max, a.valueAsNumber], ['0.5', '2', .75])
+    assert.deepEqual([b.min, b.max, b.valueAsNumber], ['1.5', '4', 3])
+    assert.equal(first.element.querySelectorAll('.oe-cropper-toolbar__btn--rotate-left').length, 0)
+    assert.equal(second.element.querySelectorAll('.oe-cropper-toolbar__btn--rotate-left').length, 1)
+    first.updateScale(-1)
+    second.updateScale(10)
+    assert.equal(a.valueAsNumber, .5)
+    assert.equal(b.valueAsNumber, 4)
+})
+
+test('toolbar reads each consumed structural limit once and rejects the first invalid range', t => {
+    const doc = page(t)
+    const reads = { minScale: 0, maxScale: 0, allowRotation: 0 }
+    const initial = { minScale: .5, maxScale: 2, allowRotation: false }
+    const later = { minScale: 1.5, maxScale: 4, allowRotation: true }
+    const prototype = {}
+    for (const key of Object.keys(reads)) {
+        Object.defineProperty(prototype, key, {
+            get() { return (++reads[key] === 1 ? initial : later)[key] },
+        })
+    }
+    const toolbar = new Toolbar({ ownerDocument: doc, limits: Object.create(prototype) })
+    t.after(() => toolbar.destroy())
+    toolbar.updateScale(.75)
+    const slider = toolbar.element.querySelector('input[type="range"]')
+    assert.deepEqual([slider.min, slider.max, slider.valueAsNumber], ['0.5', '2', .75])
+    assert.deepEqual(reads, { minScale: 1, maxScale: 1, allowRotation: 1 })
+    for (const [field, invalid] of [['minScale', -1], ['maxScale', .25], ['minScale', NaN], ['maxScale', Infinity]]) {
+        let count = 0
+        assert.throws(() => new Toolbar({ ownerDocument: doc, limits: {
+            ...initial, get [field]() { return ++count === 1 ? invalid : initial[field] },
+        } }), RangeError)
+        assert.equal(count, 1)
+    }
+})

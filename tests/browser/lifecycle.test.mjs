@@ -4883,3 +4883,72 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         ].map(field => ({ field, reads: 1, differingChannels: 0, dimensions: [64, 48], type: 'image/png' })))
     })
 }
+
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser('standalone toolbar owns its captured native range (' + entry + ')', async page => {
+        for (const mode of ['separate', 'shared', 'accessors']) {
+            await page.evaluate(async ({ entry, mode }) => {
+                const { Toolbar } = await import(entry)
+                const original = { minScale: .5, maxScale: 2, allowRotation: false }
+                const later = { minScale: 1.5, maxScale: 4, allowRotation: true }
+                const reads = { minScale: 0, maxScale: 0, allowRotation: 0 }
+                const limits = mode === 'accessors' ? {} : original
+                if (mode === 'accessors') for (const key of Object.keys(reads)) {
+                    Object.defineProperty(limits, key, {
+                        get() { return (++reads[key] === 1 ? original : later)[key] },
+                    })
+                }
+                const first = new Toolbar({ limits })
+                const second = new Toolbar({ limits: mode === 'shared' ? Object.assign(original, later) : later })
+                const host = document.createElement('main')
+                document.body.append(host)
+                host.append(first.element, second.element)
+                const actions = [], trusted = []
+                for (const [label, toolbar] of [['first', first], ['second', second]]) {
+                    toolbar.onAction = function (action, value) { actions.push([label, action, value, this === toolbar]) }
+                    toolbar.element.querySelector('input').addEventListener('input', event => trusted.push([label, event.isTrusted]))
+                }
+                first.updateScale(.75)
+                second.updateScale(3)
+                const read = toolbar => {
+                    const slider = toolbar.element.querySelector('input')
+                    return { min: slider.min, max: slider.max, step: slider.step, value: slider.valueAsNumber,
+                        rotation: toolbar.element.querySelectorAll('.oe-cropper-toolbar__btn--rotate-left,.oe-cropper-toolbar__btn--rotate-right').length }
+                }
+                window.toolbarLimitProbe = { first, second, host, read, reads, actions, trusted }
+            }, { entry, mode })
+            try {
+                const read = () => page.evaluate(() => {
+                    const { first, second, read, reads, actions, trusted } = window.toolbarLimitProbe
+                    return { first: read(first), second: read(second), reads, actions, trusted }
+                })
+                const initial = await read()
+                assert.deepEqual(initial.first, { min: '0.5', max: '2', step: '0.01', value: .75, rotation: 0 })
+                assert.deepEqual(initial.second, { min: '1.5', max: '4', step: '0.01', value: 3, rotation: 2 })
+                assert.deepEqual(initial.actions, [])
+                for (const name of ['first', 'second']) {
+                    await page.evaluate(name => window.toolbarLimitProbe[name].element.querySelector('input').focus(), name)
+                    await page.keyboard.press('End')
+                    await page.keyboard.press('Home')
+                }
+                const final = await read()
+                assert.equal(final.first.value, .5)
+                assert.equal(final.second.value, 1.5)
+                assert.deepEqual(final.actions, [['first', 'zoom', 2, true], ['first', 'zoom', .5, true],
+                    ['second', 'zoom', 4, true], ['second', 'zoom', 1.5, true]])
+                assert.deepEqual(final.trusted, [['first', true], ['first', true], ['second', true], ['second', true]])
+                const count = mode === 'accessors' ? 1 : 0
+                assert.deepEqual(final.reads, { minScale: count, maxScale: count, allowRotation: count })
+            } finally {
+                await page.evaluate(() => {
+                    const { first, second, host } = window.toolbarLimitProbe
+                    first.destroy()
+                    second.destroy()
+                    host.remove()
+                    delete window.toolbarLimitProbe
+                })
+            }
+        }
+    })
+}
