@@ -3823,3 +3823,72 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser('standalone toolbar receives its own visible default and themed controls (' + modulePath + ')', async page => {
+        const results = await page.evaluate(async modulePath => {
+            const { Toolbar, CropperDialog, cropperStylesUrl } = await import(modulePath)
+            const stylesheet = document.createElement('link')
+            stylesheet.rel = 'stylesheet'
+            stylesheet.href = cropperStylesUrl
+            await new Promise((resolve, reject) => {
+                stylesheet.onload = resolve
+                stylesheet.onerror = reject
+                document.head.append(stylesheet)
+            })
+            document.querySelectorAll('link[rel="stylesheet"]').forEach(link => {
+                if (link !== stylesheet) link.remove()
+            })
+            const source = document.createElement('canvas').toDataURL()
+            const read = toolbar => ({
+                surface: getComputedStyle(toolbar.querySelector('.oe-cropper-toolbar__group')).backgroundColor,
+                track: getComputedStyle(toolbar.querySelector('input[type="range"]')).backgroundColor,
+                button: getComputedStyle(toolbar.querySelector('.oe-cropper-toolbar__btn--zoom-in')).color,
+                accent: getComputedStyle(toolbar).getPropertyValue('--_accent').trim(),
+                hover: getComputedStyle(toolbar).getPropertyValue('--_btn-hover').trim(),
+            })
+            const results = []
+            for (const theme of ['dark', 'light']) {
+                for (const customized of [false, true]) {
+                    const host = document.createElement('section')
+                    document.body.append(host)
+                    if (theme === 'light') host.classList.add('oe-theme-light')
+                    if (customized) {
+                        Object.entries({
+                            '--oe-cropper-surface': 'rgb(41, 42, 43)',
+                            '--oe-cropper-border': 'rgb(51, 52, 53)',
+                            '--oe-cropper-text-muted': 'rgb(61, 62, 63)',
+                            '--oe-cropper-accent': 'rgb(71, 72, 73)',
+                            '--oe-cropper-btn-hover': 'rgba(81, 82, 83, 0.4)',
+                        }).forEach(([name, value]) => host.style.setProperty(name, value))
+                    }
+                    const limits = { minScale: 0.5, maxScale: 2, allowRotation: true }
+                    const toolbar = new Toolbar({ limits })
+                    host.append(toolbar.element)
+                    const dialog = new CropperDialog(source, { limits, theme, viewportSize: 128 }).open(host)
+                    try {
+                        results.push({
+                            theme, customized, standalone: read(toolbar.element),
+                            modal: read(dialog.element.querySelector('.oe-cropper-toolbar')),
+                        })
+                    } finally { toolbar.destroy(); dialog.destroy(); host.remove() }
+                }
+            }
+            return results
+        }, modulePath)
+        for (const { theme, customized, standalone, modal } of results) {
+            const expected = customized ? {
+                surface: 'rgb(41, 42, 43)', track: 'rgb(51, 52, 53)', button: 'rgb(61, 62, 63)',
+                accent: 'rgb(71, 72, 73)', hover: 'rgba(81, 82, 83, 0.4)',
+            } : theme === 'light' ? {
+                surface: 'rgb(245, 245, 245)', track: 'rgb(221, 221, 221)', button: 'rgb(102, 102, 102)',
+                accent: '#4357b4', hover: 'rgba(0, 0, 0, 0.08)',
+            } : {
+                surface: 'rgb(37, 37, 37)', track: 'rgb(51, 51, 51)', button: 'rgb(170, 170, 170)',
+                accent: '#4357b4', hover: 'rgba(255, 255, 255, 0.1)',
+            }
+            assert.deepEqual(modal, expected)
+            assert.deepEqual(standalone, expected, JSON.stringify({ theme, customized }))
+        }
+    })
+}

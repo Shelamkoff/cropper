@@ -116,6 +116,8 @@ For a decoded responsive image element (`srcset` or `picture`) using a blob URL,
 
 To customize the component colors in either theme, set `--oe-cropper-dialog-bg`, `--oe-cropper-text`, `--oe-cropper-text-muted`, `--oe-cropper-border`, `--oe-cropper-surface`, `--oe-cropper-mask-color` or `--oe-cropper-btn-hover` on a host ancestor or on the component. These tokens take precedence over the corresponding project-wide fallbacks and theme defaults, whether light styling comes from the option or the host theme.
 
+The standalone `Toolbar` uses the same toolbar colors and CSS tokens without requiring a cropper viewport or dialog. Add `oe-theme-light` to the toolbar element or an ancestor for light styling. A toolbar inside a cropper continues to inherit that component’s palette.
+
 ## Instance APIs
 
 ### `Cropper`
