@@ -3273,3 +3273,94 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`native drag respects consumed movement without catching up on resume (${modulePath})`, async page => {
+        for (const scale of [[1, 1], [1.5, .5]]) {
+            const origin = await page.evaluate(async ({ modulePath, scale }) => {
+                const { Cropper } = await import(modulePath)
+                const host = document.createElement('div')
+                Object.assign(host.style, { position: 'fixed', left: '50px', top: '50px',
+                    transform: `scale(${scale.join(',')})`, transformOrigin: '0 0' })
+                document.body.append(host)
+                const source = document.createElement('canvas')
+                source.width = source.height = 200
+                source.getContext('2d').fillRect(0, 0, 200, 200)
+                const cropper = new Cropper({ source: source.toDataURL(), container: host,
+                    viewportSize: 200, shape: { type: 'free' } })
+                await new Promise((resolve, reject) => {
+                    cropper.once('ready', resolve)
+                    cropper.once('error', ({ error }) => reject(error))
+                })
+                const events = [], changes = []
+                const fixture = { cropper, host, events, changes, consumeMove: false, consumeRelease: false }
+                cropper.on('change', ({ transform }) => changes.push(transform))
+                host.addEventListener('pointermove', event => {
+                    if (fixture.consumeMove) event.preventDefault()
+                }, { capture: true })
+                host.addEventListener('pointerup', event => {
+                    if (fixture.consumeRelease) event.preventDefault()
+                }, { capture: true })
+                for (const type of ['pointermove', 'pointerup']) {
+                    cropper.element.addEventListener(type, event => {
+                        events.push({ type, trusted: event.isTrusted, prevented: event.defaultPrevented,
+                            captured: cropper.element.hasPointerCapture(event.pointerId), buttons: event.buttons })
+                    })
+                }
+                window.consumedDrag = fixture
+                const image = cropper.element.querySelector('img').getBoundingClientRect()
+                return { x: image.x, y: image.y }
+            }, { modulePath, scale })
+            const move = (x, y) => page.mouse.move(origin.x + x * scale[0], origin.y + y * scale[1])
+            const read = () => page.evaluate(() => {
+                const { cropper, changes, events } = consumedDrag
+                const image = cropper.element.querySelector('img').getBoundingClientRect()
+                return { transform: cropper.getTransform(), changes: changes.length,
+                    event: events.at(-1), image: { x: image.x, y: image.y } }
+            })
+            const check = (receipt, x, y, changes) => {
+                assert.deepEqual(receipt.transform, { x, y, scale: 1, rotation: 0 })
+                assert.equal(receipt.changes, changes)
+                assert.ok(Math.abs(receipt.image.x - origin.x - x * scale[0]) < .06)
+                assert.ok(Math.abs(receipt.image.y - origin.y - y * scale[1]) < .06)
+            }
+            try {
+                await move(50, 50)
+                await page.mouse.down()
+                await move(70, 60)
+                const first = await read()
+                check(first, 20, 10, 1)
+                assert.deepEqual(first.event, { type: 'pointermove', trusted: true, prevented: false, captured: true, buttons: 1 })
+                await page.evaluate(() => { consumedDrag.consumeMove = true })
+                for (const [x, y] of [[110, 80], [120, 90]]) {
+                    await move(x, y)
+                    const canceled = await read()
+                    check(canceled, 20, 10, 1)
+                    assert.deepEqual(canceled.event, { type: 'pointermove', trusted: true, prevented: true, captured: true, buttons: 1 })
+                }
+                await page.evaluate(() => { consumedDrag.consumeMove = false })
+                await move(130, 100)
+                check(await read(), 30, 20, 2)
+                await page.evaluate(() => { consumedDrag.consumeRelease = true })
+                await page.mouse.up()
+                const released = await read()
+                check(released, 30, 20, 2)
+                assert.deepEqual(released.event, { type: 'pointerup', trusted: true, prevented: true, captured: false, buttons: 0 })
+                await move(150, 120)
+                check(await read(), 30, 20, 2)
+                await page.evaluate(() => { consumedDrag.consumeRelease = false })
+                await page.mouse.down()
+                await move(160, 130)
+                check(await read(), 40, 30, 3)
+                await page.mouse.up()
+                await move(170, 140)
+                check(await read(), 40, 30, 3)
+            } finally {
+                await page.evaluate(() => {
+                    const { cropper, host } = consumedDrag
+                    cropper.destroy(); host.remove()
+                })
+            }
+        }
+    })
+}

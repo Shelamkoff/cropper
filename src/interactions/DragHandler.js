@@ -144,6 +144,8 @@ export class DragHandler {
         // Zoom and other controls may have moved the crop since the last event.
         this.#lastX = point.x
         this.#lastY = point.y
+        // Rebase on consumed movement without applying its delta to the crop.
+        if (e.defaultPrevented) return
         const { x, y, scale, rotation } = this.#ctx.getTransform()
         if (this.#drag !== drag) return
         this.#ctx.setTransform({ x: x + dx, y: y + dy, scale, rotation })

@@ -570,3 +570,55 @@ test('wheel leaves native scroll and adjustment controls in charge of their own 
     assert.equal(send(button, 90), true, 'a button does not itself own vertical wheel input')
     assert.equal(updates.length, 2)
 })
+
+test('a consumed active drag move advances only its physical point and a consumed release still ends it', t => {
+    const { window } = new JSDOM('<main></main>')
+    const viewport = window.document.querySelector('main')
+    viewport.getBoundingClientRect = () => new window.DOMRect(0, 0, 200, 200)
+    let captured = false, reads = 0
+    viewport.setPointerCapture = () => { captured = true }
+    viewport.hasPointerCapture = () => captured
+    viewport.releasePointerCapture = () => { captured = false }
+    let transform = { x: 0, y: 0, scale: 1, rotation: 0 }
+    const updates = []
+    const drag = new DragHandler()
+    drag.attach({
+        viewportElement: viewport, viewportSize: { width: 200, height: 200 },
+        getTransform: () => { reads++; return transform },
+        setTransform: value => { transform = value; updates.push(value) },
+    })
+    t.after(() => { drag.detach(); window.close() })
+    const send = (type, x, y, buttons, consumed = false) => {
+        const event = Object.assign(new window.MouseEvent(type, {
+            clientX: x, clientY: y, buttons, bubbles: true, cancelable: true,
+        }), { pointerType: 'mouse', pointerId: 7 })
+        if (consumed) event.preventDefault()
+        viewport.dispatchEvent(event)
+    }
+    send('pointerdown', 10, 10, 1)
+    send('pointermove', 30, 20, 1)
+    assert.deepEqual(transform, { x: 20, y: 10, scale: 1, rotation: 0 })
+    send('pointermove', 70, 40, 1, true)
+    send('pointermove', 80, 50, 1, true)
+    assert.equal(captured, true)
+    assert.equal(reads, 1, 'Consumed movement does not read or write crop state')
+    assert.equal(updates.length, 1)
+    transform = { x: 100, y: 80, scale: 2, rotation: 90 }
+    send('pointermove', 90, 55, 1)
+    assert.deepEqual(transform, { x: 110, y: 85, scale: 2, rotation: 90 })
+    send('pointerup', 90, 55, 0, true)
+    assert.equal(captured, false)
+    send('pointermove', 100, 65, 0)
+    assert.equal(updates.length, 2)
+    send('pointerdown', 120, 80, 1)
+    send('pointermove', 130, 90, 3)
+    assert.equal(captured, true)
+    send('pointermove', 140, 100, 2, true) // Primary released during a chord.
+    assert.equal(captured, false)
+    send('pointermove', 150, 110, 2)
+    assert.equal(updates.length, 3)
+    send('pointerdown', 160, 120, 1)
+    send('pointermove', 165, 125, 1)
+    assert.deepEqual(transform, { x: 125, y: 100, scale: 2, rotation: 90 })
+    assert.equal(updates.length, 4)
+})
