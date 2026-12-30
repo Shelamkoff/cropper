@@ -229,6 +229,15 @@ export class Cropper {
             this.#viewport = viewport
             viewport.applyTransform(this.#state)
 
+            // Do not block native touch scrolling when no enabled crop
+            // interaction owns touch gestures. Custom handlers retain the
+            // existing gesture surface because their input policy is unknown.
+            const interactions = this.#options.interactions ?? DEFAULT_INTERACTIONS
+            if (!interactions.includes('drag') && !interactions.includes('pinch')
+                && !this.#options.customInteractions?.length) {
+                viewport.element.classList.add('oe-cropper-viewport--native-touch')
+            }
+
             // Apply theme class
             if (this.#options.theme === 'light') {
                 viewport.element.classList.add('oe-theme-light')

@@ -108,6 +108,8 @@ A connected, measurable viewport reconciles its resolved CSS content box before 
 
 `CropperDialog` accepts the same options except `source` and `container`, plus `toolbar`, `confirmText`, `cancelText`, `title`, and an owner-provided `AbortSignal`.
 
+When `interactions` excludes both `drag` and `pinch` and no custom interactions are supplied, the viewport leaves native touch gestures (such as page scrolling) available. Wheel and keyboard interactions remain independently configurable. The default drag/pinch surface and custom interactions retain the existing touch-gesture ownership.
+
 The keyboard-focusable crop area is exposed as a named group. Set `locale.viewportLabel` to localize its accessible name; missing or blank labels use “Image crop area”.
 
 In rectangular output, a circular crop fits the shorter side and is centered on the canvas. The surrounding area uses `fillColor`.

@@ -3980,3 +3980,88 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         })
     }
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    for (const nativeTouch of [true, false]) {
+        testInBrowser(`touch ownership follows enabled crop interactions (${entry}, native=${nativeTouch})`, async page => {
+            await page.setViewportSize({ width: 600, height: 650 })
+            await page.evaluate(() => {
+                document.body.style.cssText = 'height:2400px;margin:0;padding:0'
+                document.querySelector('#result').style.display = 'none'
+            })
+            const session = await page.context().newCDPSession(page)
+            const cases = nativeTouch ? [[], ['keyboard'], ['wheel'], ['keyboard', 'wheel']]
+                : [undefined, ['drag'], ['pinch'], 'custom']
+            try {
+                for (const interactions of cases) {
+                    const before = await page.evaluate(async ({ entry, interactions }) => {
+                        const { Cropper } = await import(entry)
+                        window.scrollTo(0, 0)
+                        const source = document.createElement('canvas'); source.width = source.height = 300
+                        const host = document.body.appendChild(document.createElement('main'))
+                        host.style.cssText = 'margin-top:60px;width:300px;height:300px'
+                        let attached = 0
+                        const customInteractions = interactions === 'custom' ? [{ enabled: true,
+                            attach() { attached++ }, detach() {} }] : []
+                        const cropper = new Cropper({ source: source.toDataURL(), container: host, viewportSize: 300,
+                            interactions: interactions === 'custom' ? [] : interactions, customInteractions })
+                        await new Promise((resolve, reject) => {
+                            cropper.once('ready', resolve); cropper.once('error', ({ error }) => reject(error))
+                        })
+                        const trusted = []
+                        cropper.element.addEventListener('touchstart', event => trusted.push(event.isTrusted))
+                        window.touchPolicyFixture = { cropper, host, trusted }
+                        return { transform: cropper.getTransform(), touchAction: getComputedStyle(cropper.element).touchAction, attached }
+                    }, { entry, interactions })
+                    const viewport = page.getByRole('group', { name: 'Image crop area' })
+                    try {
+                        const box = await viewport.boundingBox()
+                        const x = box.x + box.width / 2, y = box.y + box.height - 20
+                        const touch = (type, points) => session.send('Input.dispatchTouchEvent', { type, touchPoints: points })
+                        await touch('touchStart', [{ x, y, id: 1 }])
+                        for (let step = 1; step <= 12; step++) {
+                            await touch('touchMove', [{ x, y: y - 15 * step, id: 1 }])
+                            await page.waitForTimeout(17)
+                        }
+                        await touch('touchEnd', [])
+                        await page.waitForTimeout(250)
+                        const after = await page.evaluate(() => ({ scroll: window.scrollY,
+                            transform: window.touchPolicyFixture.cropper.getTransform(), trusted: window.touchPolicyFixture.trusted }))
+                        const label = JSON.stringify(interactions)
+                        assert.deepEqual(after.trusted, [true], label)
+                        if (nativeTouch) {
+                            assert.ok(after.scroll > 80, `${label} touch swipe should scroll the page; actual ${after.scroll}`)
+                            assert.deepEqual(after.transform, before.transform, label)
+                            assert.equal(before.touchAction, 'auto', label)
+                            await page.evaluate(() => window.scrollTo(0, 0))
+                            if (interactions.includes('keyboard')) {
+                                await viewport.focus()
+                                await page.keyboard.press('ArrowRight')
+                                assert.equal(await page.evaluate(() => window.touchPolicyFixture.cropper.getTransform().x), 10)
+                            }
+                            if (interactions.includes('wheel')) {
+                                await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+                                await page.mouse.wheel(0, -80)
+                                await page.waitForFunction(() => window.touchPolicyFixture.cropper.getTransform().scale > 1)
+                                assert.equal(await page.evaluate(() => window.touchPolicyFixture.cropper.getTransform().scale), 1.08)
+                            }
+                        } else {
+                            assert.equal(after.scroll, 0, label)
+                            assert.equal(before.touchAction, 'none', label)
+                            if (interactions === undefined || interactions.includes('drag')) {
+                                assert.equal(after.transform.y, -180, label)
+                            } else assert.deepEqual(after.transform, before.transform, label)
+                            assert.equal(before.attached, interactions === 'custom' ? 1 : 0)
+                        }
+                    } finally {
+                        await page.evaluate(() => {
+                            const { cropper, host } = window.touchPolicyFixture
+                            cropper.destroy(); host.remove(); window.scrollTo(0, 0)
+                        })
+                        await page.waitForTimeout(100)
+                    }
+                }
+            } finally { await session.detach() }
+        }, { hasTouch: true })
+    }
+}
