@@ -54,11 +54,11 @@ export class KeyboardHandler {
         const ctx = attachment?.ctx
         if (!this.enabled || !ctx || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
         if (e.altKey || e.ctrlKey || e.metaKey) return
-        // Custom masks can contain editable controls, including inside a
+        // Custom masks can contain editable or native media controls, including inside a
         // shadow root whose host is the retargeted event target.
         for (const node of e.composedPath()) {
             if (node === ctx.viewportElement) break
-            if (node.matches?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], [role="spinbutton"]')) return
+            if (node.matches?.('input, textarea, select, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], [role="spinbutton"]')) return
         }
 
         // TransformState exposes its coordinates through prototype getters.

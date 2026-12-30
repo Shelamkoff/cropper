@@ -3364,3 +3364,48 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) for (const tag of ['audio', 'video']) {
+    testInBrowser(`native media controls in custom masks do not pan the crop (${tag}, ${modulePath})`, async page => {
+        await page.evaluate(async ({ modulePath, tag }) => {
+            const { Cropper, FreeShape } = await import(modulePath)
+            class MediaMask extends FreeShape {
+                renderMask(size, doc) {
+                    const mask = super.renderMask(size, doc)
+                    const media = mask.appendChild(doc.createElement(tag))
+                    media.controls = true
+                    media.tabIndex = 0
+                    media.volume = 0.5
+                    // A one-second, silent PCM file generated entirely in the fixture.
+                    const wav = new Uint8Array(44 + 8000).fill(128)
+                    wav.set([82,73,70,70,100,31,0,0,87,65,86,69,102,109,116,32,16,0,0,0,
+                        1,0,1,0,64,31,0,0,64,31,0,0,1,0,8,0,100,97,116,97,64,31,0,0])
+                    media.src = 'data:audio/wav;base64,' + btoa(String.fromCharCode(...wav))
+                    return mask
+                }
+            }
+            const cropper = new Cropper({
+                source: document.createElement('canvas').toDataURL(), container: document.body,
+                shapeStrategy: new MediaMask(), interactions: ['keyboard'],
+            })
+            window.mediaMaskCropper = cropper
+            await new Promise((resolve, reject) => {
+                cropper.once('ready', resolve)
+                cropper.once('error', ({ error }) => reject(error))
+            })
+        }, { modulePath, tag })
+        try {
+            const cropper = () => page.evaluate(() => window.mediaMaskCropper.getTransform())
+            const media = page.locator(tag + '[controls]')
+            await page.waitForFunction(tag => document.querySelector(tag + '[controls]').readyState >= 2, tag)
+            const initial = await cropper()
+            await media.focus()
+            await page.keyboard.press('ArrowDown')
+            assert.ok(await media.evaluate(media => media.volume < 0.5), tag + ' keeps its native volume key')
+            assert.deepEqual(await cropper(), initial)
+            await page.evaluate(() => window.mediaMaskCropper.element.focus())
+            await page.keyboard.press('ArrowDown')
+            assert.equal((await cropper()).y, initial.y + 10)
+        } finally { await page.evaluate(() => window.mediaMaskCropper.destroy()) }
+    })
+}
