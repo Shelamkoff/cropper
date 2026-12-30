@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-import { Cropper, CropperDialog, TransformState } from '../src/index.js'
+import { Cropper, CropperDialog, Toolbar, TransformState } from '../src/index.js'
 
 function page(t) {
     const { window } = new JSDOM('<button>Choose photo</button><main></main><iframe></iframe>', { pretendToBeVisual: true })
@@ -13,6 +13,26 @@ function page(t) {
     }
     return window.document
 }
+
+test('a toolbar owner can temporarily replace and restore its action callback', t => {
+    const doc = page(t)
+    const toolbar = new Toolbar({ ownerDocument: doc, limits: { minScale: 0.5, maxScale: 2, allowRotation: false } })
+    t.after(() => toolbar.destroy())
+    const actions = []
+    const original = action => actions.push(action)
+    const temporary = action => actions.push('temporary:' + action)
+    toolbar.onAction = original
+    const saved = toolbar.onAction
+    const zoom = toolbar.element.querySelector('[aria-label="Zoom in"]')
+    toolbar.onAction = temporary
+    zoom.click()
+    toolbar.onAction = saved
+    zoom.click()
+    assert.deepEqual(actions, ['temporary:zoomIn', 'zoomIn'])
+    assert.equal(toolbar.onAction, original)
+    toolbar.destroy()
+    assert.equal(toolbar.onAction, null)
+})
 
 test('modal titles keep a nonblank accessible name even when the heading is hidden', async t => {
     const doc = page(t)

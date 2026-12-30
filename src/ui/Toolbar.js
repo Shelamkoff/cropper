@@ -142,10 +142,13 @@ export class Toolbar {
     /** The toolbar DOM element. */
     get element() { return this.#el }
 
+    /** The currently installed action callback, or null when unset. */
+    get onAction() { return this.#onAction }
+
     /**
      * Set the action callback.
      *
-     * @param {(action: string, value?: number) => void} fn
+     * @param {((action: string, value?: number) => void) | null} fn
      */
     set onAction(fn) { this.#onAction = fn }
 
