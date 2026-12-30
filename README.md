@@ -151,6 +151,8 @@ For a decoded responsive image element (`srcset` or `picture`) using a blob URL,
 | `error` | `{ error }` | Loading, validation, rendering, or encoding failed. |
 | `destroy` | none | The instance released its resources. |
 
+Event listeners are called without an owning object (strict functions receive `this === undefined`). Bind methods that need their instance; keep the bound function when using `off()`, or use the disposer returned by `on()` or `once()`.
+
 ## Extension contracts
 
 Implement `IShapeStrategy` to supply a custom mask and clip region. Implement `IInteractionHandler` to add input behavior; `attach(context)` receives transform access, viewport and image sizes, limits, and the viewport element, while `detach()` must release every owned resource. Built-in implementations are exported as examples: `CircleShape`, `RectangleShape`, `FreeShape`, `DragHandler`, `WheelZoomHandler`, `PinchZoomHandler`, and `KeyboardHandler`.

@@ -949,3 +949,30 @@ test('undefined constructor defaults do not admit invalid numeric, boolean or fi
         assert.equal(doc.querySelectorAll('.oe-cropper-overlay').length, 0)
     }
 })
+
+test('change listeners run detached unless bound, and off compares the registered identity', async t => {
+    const doc = decodedImagePage(t)
+    const cropper = new Cropper({ source: 'portrait.png', ownerDocument: doc, interactions: [] })
+    t.after(() => cropper.destroy())
+    await new Promise((resolve, reject) => {
+        cropper.once('ready', resolve)
+        cropper.once('error', ({ error }) => reject(error))
+    })
+    const receivers = [], observed = []
+    function listener({ transform }) {
+        receivers.push(this)
+        observed.push(transform.x)
+    }
+    const owner = {}, bound = listener.bind(owner)
+    cropper.on('change', listener)
+    cropper.once('change', listener)
+    cropper.on('change', bound)
+    cropper.once('change', bound)
+    cropper.setTransform({ x: 7 })
+    cropper.off('change', listener)
+    cropper.setTransform({ x: 8 })
+    cropper.off('change', bound)
+    cropper.setTransform({ x: 9 })
+    assert.deepEqual(receivers, [undefined, undefined, owner, owner, owner])
+    assert.deepEqual(observed, [7, 7, 7, 7, 8])
+})

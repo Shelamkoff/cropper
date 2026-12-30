@@ -395,7 +395,7 @@ export class Cropper {
     /**
      * @template {keyof import('./types.d.ts').CropperEventMap} E
      * @param {E} event
-     * @param {(...args: import('./types.d.ts').CropperEventMap[E]) => void} handler
+     * @param {(this: undefined, ...args: import('./types.d.ts').CropperEventMap[E]) => void} handler
      * @returns {() => void}
      */
     on(event, handler) {
@@ -413,7 +413,7 @@ export class Cropper {
     /**
      * @template {keyof import('./types.d.ts').CropperEventMap} E
      * @param {E} event
-     * @param {(...args: import('./types.d.ts').CropperEventMap[E]) => void} handler
+     * @param {(this: undefined, ...args: import('./types.d.ts').CropperEventMap[E]) => void} handler
      * @returns {() => void}
      */
     once(event, handler) {

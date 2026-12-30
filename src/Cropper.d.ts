@@ -16,7 +16,7 @@ export class Cropper {
     // Events
     on<E extends keyof CropperEventMap>(
         event: E,
-        handler: (...args: CropperEventMap[E]) => void,
+        handler: (this: undefined, ...args: CropperEventMap[E]) => void,
     ): () => void
 
     off<E extends keyof CropperEventMap>(
@@ -26,7 +26,7 @@ export class Cropper {
 
     once<E extends keyof CropperEventMap>(
         event: E,
-        handler: (...args: CropperEventMap[E]) => void,
+        handler: (this: undefined, ...args: CropperEventMap[E]) => void,
     ): () => void
 
     // Transform
