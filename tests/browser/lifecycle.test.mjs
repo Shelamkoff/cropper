@@ -3617,3 +3617,70 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) for (const tag
         }) }
     })
 }
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser('failed interaction rollback detaches each resource once under reentrant destroy (' + modulePath + ')', async page => {
+        const results = await page.evaluate(async modulePath => {
+            const { Cropper, FreeShape } = await import(modulePath)
+            const results = []
+            for (const destroyDuringDetach of [false, true]) {
+                const host = document.createElement('div')
+                document.body.append(host)
+                const trace = []
+                let active = 0
+                let cropper
+                const error = new Error('Interaction attachment failed')
+                const handler = (name, fails = false) => ({
+                    enabled: true,
+                    attach() {
+                        active++
+                        trace.push('attach:' + name)
+                        if (fails) throw error
+                    },
+                    detach() {
+                        active--
+                        trace.push('detach:' + name)
+                        if (name === 'second' && destroyDuringDetach) cropper.destroy()
+                    },
+                })
+                class Shape extends FreeShape {
+                    destroy() { if (host.querySelector('.oe-cropper-mask')) trace.push('shape:destroy'); super.destroy() }
+                }
+                cropper = new Cropper({
+                    source: document.createElement('canvas').toDataURL(), container: host,
+                    shapeStrategy: new Shape(), interactions: [],
+                    customInteractions: [handler('first'), handler('second'), handler('failed', true)],
+                })
+                let sameError
+                await new Promise(resolve => {
+                    cropper.on('ready', () => trace.push('ready'))
+                    cropper.on('destroy', () => { trace.push('destroy'); if (destroyDuringDetach) resolve() })
+                    cropper.on('error', ({ error: cause }) => {
+                        sameError = cause === error
+                        trace.push('error')
+                        if (!destroyDuringDetach) resolve()
+                    })
+                })
+                cropper.destroy()
+                cropper.destroy()
+                results.push({
+                    active, trace, sameError: sameError ?? null,
+                    remaining: host.childElementCount, ready: cropper.ready, elementReleased: cropper.element === null,
+                })
+                host.remove()
+            }
+            return results
+        }, modulePath)
+        for (const [index, result] of results.entries()) {
+            assert.deepEqual(result, {
+                active: 0,
+                trace: [
+                    'attach:first', 'attach:second', 'attach:failed',
+                    'detach:failed', 'detach:second', 'detach:first', 'shape:destroy',
+                    ...(index === 0 ? ['error'] : []), 'destroy',
+                ],
+                sameError: index === 0 ? true : null, remaining: 0, ready: false, elementReleased: true,
+            })
+        }
+    })
+}

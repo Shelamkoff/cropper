@@ -283,10 +283,13 @@ export class Cropper {
             })
         } catch (err) {
             if (this.#destroyed) return
-            for (let i = this.#handlers.length - 1; i >= 0; i--) {
-                try { this.#handlers[i].detach() } catch { /* initialization already failed */ }
+            // Retire each attachment before invoking extension cleanup. A detach()
+            // can synchronously destroy the owner and drain the remaining handlers.
+            while (this.#handlers.length) {
+                const handler = this.#handlers.pop()
+                try { handler.detach() } catch { /* initialization already failed */ }
             }
-            this.#handlers = []
+            if (this.#destroyed) return
             try {
                 if (this.#viewport) this.#viewport.destroy()
                 else this.#shape?.destroy()

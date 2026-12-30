@@ -1023,3 +1023,32 @@ test('change listeners run detached unless bound, and off compares the registere
     assert.deepEqual(receivers, [undefined, undefined, owner, owner, owner])
     assert.deepEqual(observed, [7, 7, 7, 7, 8])
 })
+
+test('interaction setup rollback retires each handler once if detach destroys the cropper', async t => {
+    const doc = decodedImagePage(t)
+    const host = doc.querySelector('main')
+    const trace = []
+    const failure = new Error('Interaction attachment failed')
+    let cropper
+    const handler = (name, { fail = false, destroy = false } = {}) => ({
+        enabled: true,
+        attach() { trace.push('attach:' + name); if (fail) throw failure },
+        detach() { trace.push('detach:' + name); if (destroy) cropper.destroy() },
+    })
+    cropper = new Cropper({
+        ownerDocument: doc, source: 'portrait.png', container: host, interactions: [],
+        customInteractions: [handler('first'), handler('second', { destroy: true }), handler('failed', { fail: true })],
+    })
+    t.after(() => cropper.destroy())
+    cropper.on('error', () => trace.push('error'))
+    cropper.on('ready', () => trace.push('ready'))
+    await new Promise(resolve => cropper.once('destroy', () => { trace.push('destroy'); resolve() }))
+    cropper.destroy()
+    assert.deepEqual(trace, [
+        'attach:first', 'attach:second', 'attach:failed',
+        'detach:failed', 'detach:second', 'detach:first', 'destroy',
+    ])
+    assert.equal(cropper.ready, false)
+    assert.equal(cropper.element, null)
+    assert.equal(host.childElementCount, 0)
+})
