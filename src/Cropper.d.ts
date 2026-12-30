@@ -31,6 +31,7 @@ export class Cropper {
 
     // Transform
     getTransform(): Transform
+    /** Throws before initial image geometry is calculated; use initialTransform or wait for ready. */
     setTransform(partial: Partial<Transform>): void
     reset(): void
 

@@ -1081,3 +1081,69 @@ test('toolbar action callbacks receive the toolbar unless explicitly bound', t =
     toolbar.destroy()
     assert.equal(toolbar.onAction, null)
 })
+
+test('transform edits reject before fit without blocking valid interaction attachment', async t => {
+    const doc = decodedImagePage(t)
+    const changes = []
+    let cropper, attachedBeforeReady = false, reads = 0
+    const interaction = {
+        enabled: true,
+        attach(ctx) {
+            attachedBeforeReady = !cropper.ready
+            ctx.setTransform({ ...ctx.getTransform(), x: 30, scale: 2 })
+        },
+        detach() {},
+    }
+    cropper = new Cropper({
+        ownerDocument: doc, source: 'portrait.png', viewportSize: 200,
+        initialTransform: { x: 10, scale: 1.5 }, interactions: [], customInteractions: [interaction],
+    })
+    t.after(() => cropper.destroy())
+    cropper.on('change', ({ transform }) => changes.push(transform))
+    const ready = new Promise((resolve, reject) => {
+        cropper.once('ready', resolve)
+        cropper.once('error', ({ error }) => reject(error))
+    })
+    const provisional = { x: 0, y: 0, scale: 1, rotation: 0 }
+    assert.throws(() => cropper.setTransform({ get x() { reads++; return 99 } }), /Image geometry not initialized/)
+    cropper.reset()
+    assert.equal(reads, 0)
+    assert.deepEqual(cropper.getTransform(), provisional)
+    assert.deepEqual(changes, [])
+    await ready
+    const edited = { x: 30, y: 50, scale: 2, rotation: 0 }
+    const fitted = { x: 10, y: 50, scale: 1.5, rotation: 0 }
+    assert.equal(attachedBeforeReady, true)
+    assert.deepEqual(cropper.getTransform(), edited)
+    assert.deepEqual(changes, [edited])
+    cropper.reset()
+    assert.deepEqual(cropper.getTransform(), fitted)
+    assert.deepEqual(changes, [edited, fitted])
+    cropper.destroy()
+    assert.throws(() => cropper.setTransform({ x: 0 }), /destroyed/)
+})
+
+test('failed post-fit initialization retires geometry before later transform edits', async t => {
+    const doc = decodedImagePage(t)
+    const failure = new Error('ordinary attach failure')
+    const changes = []
+    const cropper = new Cropper({
+        ownerDocument: doc, source: 'portrait.png', viewportSize: 200, interactions: [],
+        customInteractions: [{ enabled: true, attach(ctx) {
+            ctx.setTransform({ ...ctx.getTransform(), x: 31 })
+            throw failure
+        }, detach() {} }],
+    })
+    t.after(() => cropper.destroy())
+    cropper.on('change', ({ transform }) => changes.push(transform))
+    const error = await new Promise(resolve => cropper.once('error', ({ error }) => resolve(error)))
+    assert.equal(error, failure)
+    const edited = { x: 31, y: 50, scale: 1, rotation: 0 }
+    assert.equal(cropper.ready, false)
+    assert.equal(cropper.element, null)
+    assert.deepEqual(cropper.getTransform(), edited)
+    assert.throws(() => cropper.setTransform({ x: 32 }), /Image geometry not initialized/)
+    assert.throws(() => cropper.reset(), /Image geometry not initialized/)
+    assert.deepEqual(cropper.getTransform(), edited)
+    assert.deepEqual(changes, [edited])
+})

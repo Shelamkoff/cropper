@@ -4171,3 +4171,95 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         })
     })
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`pre-fit transforms reject and fitted attachment stays usable (${entry})`, async page => {
+        const results = await page.evaluate(async entry => {
+            const { Cropper } = await import(entry)
+            const results = []
+            for (const mode of ['ready', 'attach', 'failed']) {
+                const source = new Image()
+                const host = document.body.appendChild(document.createElement('main'))
+                const changes = [], failure = new Error('ordinary attach failure')
+                let cropper, attachedBeforeReady = false, reads = 0
+                const customInteractions = mode === 'ready' ? [] : [{
+                    enabled: true,
+                    attach(ctx) {
+                        attachedBeforeReady = !cropper.ready
+                        ctx.setTransform({ ...ctx.getTransform(), x: 30, scale: 2 })
+                        if (mode === 'failed') throw failure
+                    },
+                    detach() {},
+                }]
+                cropper = new Cropper({
+                    source, container: host, viewportSize: 200, interactions: [], customInteractions,
+                    initialTransform: { x: 10, scale: 1.5 }, shape: { type: 'free' },
+                    output: { width: 32, format: 'image/png' },
+                })
+                const exception = callback => {
+                    try { callback(); return null }
+                    catch (error) { return error.message }
+                }
+                try {
+                    cropper.on('change', ({ transform }) => changes.push(transform))
+                    const settled = new Promise(resolve => {
+                        cropper.once('ready', () => resolve('ready'))
+                        cropper.once('error', ({ error }) => resolve(error))
+                    })
+                    const rejected = [
+                        exception(() => cropper.setTransform({ x: 30, scale: 2 })),
+                        exception(() => cropper.setTransform({ get x() { reads++; return 99 } })),
+                    ]
+                    const harmlessReset = exception(() => cropper.reset())
+                    const before = cropper.getTransform(), beforeChanges = changes.slice()
+                    const canvas = document.createElement('canvas')
+                    canvas.width = 400; canvas.height = 200
+                    source.src = canvas.toDataURL()
+                    const settlement = await settled
+                    const after = cropper.getTransform(), afterChanges = changes.slice()
+                    const laterEdit = exception(() => cropper.setTransform({ y: 71 }))
+                    const reset = exception(() => cropper.reset())
+                    results.push({
+                        mode, rejected, harmlessReset, reads, before, beforeChanges, after, afterChanges,
+                        attachedBeforeReady, settlement: settlement === failure ? 'failure' : settlement,
+                        laterEdit, reset, final: cropper.getTransform(), finalChanges: changes.slice(),
+                        ready: cropper.ready, mounted: !!cropper.element?.isConnected,
+                    })
+                } finally { cropper.destroy(); host.remove() }
+            }
+            return results
+        }, entry)
+        const provisional = { x: 0, y: 0, scale: 1, rotation: 0 }
+        const fitted = { x: 10, y: 50, scale: 1.5, rotation: 0 }
+        const edited = { x: 30, y: 50, scale: 2, rotation: 0 }
+        for (const result of results) {
+            assert.deepEqual(result.rejected, Array(2).fill('Image geometry not initialized'))
+            assert.equal(result.harmlessReset, null)
+            assert.equal(result.reads, 0)
+            assert.deepEqual(result.before, provisional)
+            assert.deepEqual(result.beforeChanges, [])
+            assert.equal(result.attachedBeforeReady, result.mode !== 'ready')
+            assert.deepEqual(result.after, result.mode === 'ready' ? fitted : edited)
+            assert.deepEqual(result.afterChanges, result.mode === 'ready' ? [] : [edited])
+            if (result.mode === 'failed') {
+                assert.equal(result.settlement, 'failure')
+                assert.equal(result.laterEdit, 'Image geometry not initialized')
+                assert.equal(result.reset, 'Image geometry not initialized')
+                assert.deepEqual(result.final, edited)
+                assert.deepEqual(result.finalChanges, [edited])
+                assert.equal(result.ready, false)
+                assert.equal(result.mounted, false)
+            } else {
+                assert.equal(result.settlement, 'ready')
+                assert.equal(result.laterEdit, null)
+                assert.equal(result.reset, null)
+                assert.deepEqual(result.final, fitted)
+                assert.deepEqual(result.finalChanges, result.mode === 'ready'
+                    ? [{ ...fitted, y: 71 }, fitted]
+                    : [edited, { ...edited, y: 71 }, fitted])
+                assert.equal(result.ready, true)
+                assert.equal(result.mounted, true)
+            }
+        }
+    })
+}

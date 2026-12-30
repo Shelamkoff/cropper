@@ -75,6 +75,7 @@ export class Cropper {
     /** @type {Document | null} */ #ownerDocument
     /** @type {boolean} */ #destroyed = false
     /** @type {boolean} */ #ready = false
+    /** @type {boolean} */ #fitted = false
 
     /**
      * @param {import('./types.d.ts').CropperOptions} options
@@ -204,6 +205,7 @@ export class Cropper {
                 ...this.#options.initialTransform,
             }).clamp(this.#limits)
             this.#state = this.#initialState
+            this.#fitted = true
 
             // Transfer shape ownership to the viewport after its custom mask
             // has finished installing. A callback can destroy us during setup.
@@ -308,6 +310,7 @@ export class Cropper {
             try { this.#imageCleanup?.() } catch { /* initialization already failed */ }
             this.#imageCleanup = null
             this.#image = null
+            this.#fitted = false
             this.#mountContainer = null
             this.#options = { source: '' }
             this.#events.emit('error', {
@@ -448,11 +451,11 @@ export class Cropper {
      * @param {Partial<import('./types.d.ts').Transform>} partial
      */
     setTransform(partial) {
-        this.#assertAlive()
+        this.#assertFitted()
         // Structural getters may synchronously edit or destroy the cropper.
         // Merge the snapshot into the state that is current after those reads.
         const patch = readTransform(partial)
-        this.#assertAlive()
+        this.#assertFitted()
         const prev = this.#state
         const next = TransformState.from({ ...prev.toPlain(), ...patch }).clamp(this.#limits)
         if (next.equals(prev)) return
@@ -466,6 +469,7 @@ export class Cropper {
     reset() {
         this.#assertAlive()
         if (this.#state.equals(this.#initialState)) return
+        this.#assertFitted()
         this.#state = this.#initialState
         this.#viewport?.applyTransform(this.#state)
         this.#events.emit('change', { transform: this.#state.toPlain() })
@@ -540,6 +544,14 @@ export class Cropper {
 
     #assertAlive() {
         if (this.#destroyed) throw new Error('Cropper is destroyed')
+    }
+
+    #assertFitted() {
+        this.#assertAlive()
+        // Public edits cannot be committed against the provisional pre-image
+        // transform. A custom mask/interaction may still edit once the fitted
+        // state exists, even before the ready event.
+        if (!this.#fitted) throw new Error('Image geometry not initialized')
     }
 
     // ── Public API: Lifecycle ──────────────────────────────

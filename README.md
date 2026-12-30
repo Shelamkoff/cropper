@@ -87,6 +87,8 @@ cropper.destroy()
 
 Calling `crop()` before `ready` rejects with `Image not loaded`.
 
+Calling `setTransform()` before the initial fitted image geometry exists throws `Image geometry not initialized` without changing the provisional state or emitting a change event. Use `initialTransform` for pre-load configuration, or wait for `ready`. An interaction attached after fitting can still edit the transform before `ready`; a pre-fit `reset()` is a harmless no-op.
+
 A connected, measurable viewport reconciles its resolved CSS content box before `ready` or a synchronous `mount()` returns. Hidden, detached, or unresolved layouts retain the configured geometry until the native resize observer can measure them; subsequent layout changes and native subpixel refinements remain observer-driven.
 
 The owned image preview is not clamped by generic host image max-width or max-height rules. Its rendered width and height follow the crop transform, so the preview matches the encoded crop.
