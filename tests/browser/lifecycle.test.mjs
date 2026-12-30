@@ -3684,3 +3684,51 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser('native toolbar action receiver matches the public callback contract (' + modulePath + ')', async page => {
+        await page.evaluate(async modulePath => {
+            const { Toolbar } = await import(modulePath)
+            const toolbar = new Toolbar({ limits: { minScale: 0.5, maxScale: 2, allowRotation: true } })
+            const actions = [], arrowActions = [], observer = { actions: [], action(name) { this.actions.push(name) } }
+            toolbar.onAction = function (action, value) {
+                actions.push([this === toolbar, action, value ?? null])
+            }
+            const original = toolbar.onAction
+            document.body.append(toolbar.element)
+            window.toolbarReceiver = { toolbar, actions, arrowActions, observer, original }
+        }, modulePath)
+        try {
+            const zoom = page.getByRole('button', { name: 'Zoom in', exact: true })
+            const slider = page.getByRole('slider')
+            await zoom.click()
+            await slider.focus()
+            await page.keyboard.press('ArrowRight')
+            const sliderValue = Number(await slider.inputValue())
+            assert.ok(sliderValue > 1)
+            await page.evaluate(() => {
+                const { toolbar, observer } = window.toolbarReceiver
+                toolbar.onAction = observer.action.bind(observer)
+            })
+            await page.getByRole('button', { name: 'Rotate left', exact: true }).click()
+            await page.evaluate(() => {
+                const { toolbar, arrowActions } = window.toolbarReceiver
+                toolbar.onAction = action => arrowActions.push(action)
+            })
+            await page.getByRole('button', { name: 'Rotate right', exact: true }).click()
+            await page.evaluate(() => {
+                const { toolbar, original } = window.toolbarReceiver
+                toolbar.onAction = original
+            })
+            await page.getByRole('button', { name: 'Reset', exact: true }).click()
+            assert.deepEqual(await page.evaluate(() => {
+                const { actions, arrowActions, observer } = window.toolbarReceiver
+                return { actions, bound: observer.actions, arrowActions }
+            }), {
+                actions: [[true, 'zoomIn', null], [true, 'zoom', sliderValue], [true, 'reset', null]],
+                bound: ['rotateLeft'], arrowActions: ['rotateRight'],
+            })
+        } finally { await page.evaluate(() => window.toolbarReceiver.toolbar.destroy()) }
+        assert.equal(await page.evaluate(() => window.toolbarReceiver.toolbar.onAction), null)
+    })
+}

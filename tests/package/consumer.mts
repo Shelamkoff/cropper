@@ -1,6 +1,6 @@
 import '@shelamkoff/cropper/styles.css'
 import {
-  Cropper, CropperDialog, cropperStylesUrl,
+  Cropper, CropperDialog, Toolbar, cropperStylesUrl,
   type CropperOptions, type CropperDialogState, type Transform,
 } from '@shelamkoff/cropper'
 
@@ -59,3 +59,31 @@ cropper.on('change', function ({ transform }) {
   transform.scale satisfies number
   void receiver
 })
+
+// A Toolbar action receives its Toolbar as the receiver, not an arbitrary owner.
+const toolbar = new Toolbar({ limits: { minScale: 0.5, maxScale: 2, allowRotation: false } })
+const toolbarObserver = {
+  actions: [] as string[],
+  action(this: { actions: string[] }, action: string) { this.actions.push(action) },
+}
+// @ts-expect-error a method requiring a different owner must be bound
+toolbar.onAction = toolbarObserver.action
+toolbar.onAction = toolbarObserver.action.bind(toolbarObserver)
+toolbar.onAction = function (action, value) {
+  const receiver: Toolbar = this
+  action satisfies string
+  value satisfies number | undefined
+  receiver.updateScale(1)
+}
+toolbar.onAction = function (this: Toolbar, action) {
+  action satisfies string
+  this.updateScale(1)
+}
+const previousAction = toolbar.onAction
+// @ts-expect-error an extracted receiver-dependent callback needs its toolbar
+previousAction('reset')
+previousAction.call(toolbar, 'reset')
+toolbar.onAction = action => { action satisfies string }
+toolbar.onAction = previousAction
+toolbar.onAction = function (this: void, action) { action satisfies string }
+toolbar.onAction = null

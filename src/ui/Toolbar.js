@@ -46,7 +46,7 @@ export class Toolbar {
     /** @type {AbortController} */ #listenerController
     /** @type {boolean} */ #destroyed = false
 
-    /** @type {((action: string, value?: number) => void) | null} */
+    /** @type {((this: Toolbar, action: string, value?: number) => void) | null} */
     #onAction = null
 
     /**
@@ -147,9 +147,9 @@ export class Toolbar {
     get onAction() { return this.#onAction }
 
     /**
-     * Set the action callback.
+     * Set the action callback. Called with this toolbar as its receiver.
      *
-     * @param {((action: string, value?: number) => void) | null} fn
+     * @param {((this: Toolbar, action: string, value?: number) => void) | null} fn
      */
     set onAction(fn) { this.#onAction = fn }
 

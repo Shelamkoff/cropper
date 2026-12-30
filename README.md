@@ -157,6 +157,8 @@ Event listeners are called without an owning object (strict functions receive `t
 
 Implement `IShapeStrategy` to supply a custom mask and clip region. Implement `IInteractionHandler` to add input behavior; `attach(context)` receives transform access, viewport and image sizes, limits, and the viewport element, while `detach()` must release every owned resource. Built-in implementations are exported as examples: `CircleShape`, `RectangleShape`, `FreeShape`, `DragHandler`, `WheelZoomHandler`, `PinchZoomHandler`, and `KeyboardHandler`.
 
+The standalone `Toolbar.onAction` callback receives the toolbar as its `this` value, unlike Cropper event listeners. Arrow functions and bound callbacks retain their own receiver semantics; bind a method that needs another owner.
+
 ## Validation, limits, and security
 
 - Construction rejects invalid dimensions, transform limits, quality, output formats, fill colors, and malformed extension contracts.

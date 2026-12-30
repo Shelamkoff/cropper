@@ -1052,3 +1052,32 @@ test('interaction setup rollback retires each handler once if detach destroys th
     assert.equal(cropper.element, null)
     assert.equal(host.childElementCount, 0)
 })
+
+test('toolbar action callbacks receive the toolbar unless explicitly bound', t => {
+    const doc = page(t)
+    const toolbar = new Toolbar({ ownerDocument: doc, limits: { minScale: 0.5, maxScale: 2, allowRotation: false } })
+    t.after(() => toolbar.destroy())
+    const actions = []
+    toolbar.onAction = function (action, value) { actions.push([this, action, value]) }
+    const installed = toolbar.onAction
+    const zoom = toolbar.element.querySelector('[aria-label="Zoom in"]')
+    const slider = toolbar.element.querySelector('input[type="range"]')
+    zoom.click()
+    slider.value = '1.25'
+    slider.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }))
+    const observer = { actions: [], action(name) { this.actions.push(name) } }
+    toolbar.onAction = observer.action.bind(observer)
+    zoom.click()
+    const arrowActions = []
+    toolbar.onAction = action => arrowActions.push(action)
+    zoom.click()
+    toolbar.onAction = installed
+    zoom.click()
+    assert.deepEqual(actions, [
+        [toolbar, 'zoomIn', undefined], [toolbar, 'zoom', 1.25], [toolbar, 'zoomIn', undefined],
+    ])
+    assert.deepEqual(observer.actions, ['zoomIn'])
+    assert.deepEqual(arrowActions, ['zoomIn'])
+    toolbar.destroy()
+    assert.equal(toolbar.onAction, null)
+})
