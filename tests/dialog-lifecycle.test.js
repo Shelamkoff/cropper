@@ -1147,3 +1147,40 @@ test('failed post-fit initialization retires geometry before later transform edi
     assert.deepEqual(cropper.getTransform(), edited)
     assert.deepEqual(changes, [edited])
 })
+
+test('positive open-shadow focus scope delegates internal Tab and manages only dialog boundaries', async t => {
+    const doc = decodedImagePage(t)
+    let host, first, last, next
+    const strategy = {
+        renderMask(size, owner) {
+            const mask = owner.createElement('div')
+            host = owner.createElement('div'); host.tabIndex = 1; mask.append(host)
+            const shadow = host.attachShadow({ mode: 'open' })
+            first = owner.createElement('input'); last = owner.createElement('textarea'); shadow.append(first, last)
+            next = owner.createElement('button'); next.tabIndex = 3; mask.append(next)
+            return mask
+        },
+        getClipRegion({ width, height }) { return { type: 'rect', cx: width / 2, cy: height / 2, rx: width / 2, ry: height / 2 } },
+        update() {}, destroy() {},
+    }
+    const opener = doc.querySelector('button'); opener.tabIndex = 2; opener.focus()
+    const dialog = new CropperDialog('portrait.png', { ownerDocument: doc, toolbar: false, shapeStrategy: strategy }).open()
+    t.after(() => dialog.destroy())
+    await new Promise(resolve => setImmediate(resolve))
+    const panel = dialog.element.querySelector('[role="dialog"]')
+    const apply = dialog.element.querySelector('.oe-cropper-btn--confirm')
+    const press = (target, shiftKey = false) => {
+        const event = new doc.defaultView.KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true, composed: true })
+        target.dispatchEvent(event)
+        return event.defaultPrevented
+    }
+    panel.focus(); assert.equal(press(panel), true); assert.equal(doc.activeElement, host)
+    assert.equal(press(host), false, 'native Tab can enter the positive host subtree')
+    first.focus(); assert.equal(press(first), false, 'native Tab can move to the next internal control')
+    last.focus(); assert.equal(press(last), true); assert.equal(doc.activeElement, next, 'last inner control advances to the next modal positive stop')
+    assert.equal(press(next, true), true); assert.equal(host.shadowRoot.activeElement, last, 'reverse entry restores last inner control')
+    assert.equal(press(last, true), false)
+    first.focus(); assert.equal(press(first, true), false, 'native reverse Tab can reach the nondelegating host')
+    host.focus(); assert.equal(press(host, true), true); assert.equal(doc.activeElement, apply, 'scope wraps within the modal')
+    dialog.cancel(); assert.equal(await dialog.result, null); assert.equal(doc.activeElement, opener)
+})

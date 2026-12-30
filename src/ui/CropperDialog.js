@@ -59,7 +59,7 @@ function containsFocus(container, element) {
  * @param {HTMLElement[]} ordered
  * @param {Element | null} active
  */
-function skippedRadioStops(ordered, active) {
+function skippedRadioStops(ordered, active, includeOrdinary = false, backward = false) {
     const forms = new Map()
     for (const element of ordered) {
         if (!element.matches('input[type="radio"]')) continue
@@ -74,15 +74,50 @@ function skippedRadioStops(ordered, active) {
     const skipped = new Set()
     for (const names of forms.values()) {
         for (const group of names.values()) {
-            if (!group.some(control => control.tabIndex > 0)) continue
+            if (!includeOrdinary && !group.some(control => control.tabIndex > 0)) continue
             // Prefer the currently checked eligible member. Without one,
             // retain a focused member or the first in sequential order.
             const stop = group.find(control => control.checked)
-                ?? (group.includes(active) ? active : group[0])
+                ?? (group.includes(active) ? active : backward ? group[group.length - 1] : group[0])
             for (const control of group) if (control !== stop) skipped.add(control)
         }
     }
     return skipped
+}
+
+const SHADOW_TAB_CANDIDATE = 'button, input, select, textarea, a[href], area[href], summary, iframe, audio[controls], video[controls], [contenteditable], [tabindex]'
+
+/**
+ * Identify entry/exit boundaries of a managed positive open Shadow DOM scope.
+ * The browser still handles Tab between its internal stops. Nested open scopes
+ * and assigned slots occupy their own place in the containing native sequence.
+ */
+function shadowBoundaryStops(elements, eligible, active, backward) {
+    const entries = []
+    const visit = element => {
+        if (element.closest('[hidden], [inert]')) return
+        const shadow = element.shadowRoot
+        const slot = element.localName === 'slot'
+        if (shadow || slot) {
+            if (element.hasAttribute('tabindex') && element.tabIndex < 0) return
+            const assigned = slot ? element.assignedElements?.({ flatten: true }) : null
+            const children = shadow?.children ?? (assigned?.length ? assigned : element.children)
+            const nested = shadowBoundaryStops(children, eligible, active, backward)
+            const self = eligible(element) && !shadow?.delegatesFocus ? [element] : []
+            if (self.length || nested.length) entries.push({ index: Math.max(0, element.tabIndex), stops: [...self, ...nested] })
+            return
+        }
+        if (element.matches(SHADOW_TAB_CANDIDATE) && eligible(element)) {
+            entries.push({ index: Math.max(0, element.tabIndex), stops: [element], control: element })
+        }
+        for (const child of element.children) visit(child)
+    }
+    for (const element of elements) visit(element)
+    const order = entry => entry.index > 0 ? entry.index : Infinity
+    entries.sort((a, b) => order(a) - order(b))
+    const controls = entries.flatMap(entry => entry.control ? [entry.control] : [])
+    const skipped = skippedRadioStops(controls, active, true, backward)
+    return entries.flatMap(entry => skipped.has(entry.control) ? [] : entry.stops)
 }
 
 /** @param {KeyboardEvent} event */
@@ -100,16 +135,29 @@ function handleDocumentKeydown(event, openDialogs) {
     if (!root) return
     const view = root.ownerDocument.defaultView
     const hasLayout = root.getClientRects().length > 0
-    const candidates = [...root.querySelectorAll('button, input, [tabindex]')]
-        .filter(element => {
-            if (element.tabIndex < 0 || element.matches(':disabled') || element.closest('[hidden], [inert]')) return false
-            const style = view?.getComputedStyle(element)
-            return !(hasLayout && element.getClientRects().length === 0) && style?.display !== 'none'
-                && !['hidden', 'collapse'].includes(style?.visibility)
-        })
+    const visibleControl = element => {
+        if (element.matches(':disabled') || element.closest('[hidden], [inert]')) return false
+        const style = view?.getComputedStyle(element)
+        return !(hasLayout && element.getClientRects().length === 0) && style?.display !== 'none'
+            && !['hidden', 'collapse'].includes(style?.visibility)
+    }
+    const eligible = element => element.tabIndex >= 0 && visibleControl(element)
+    // Native editing hosts without an explicit tabindex are sequential stops
+    // even though their tabIndex getter can be -1. Nested editable regions are not.
+    const shadowEligible = element => eligible(element) || !element.hasAttribute('tabindex')
+        && element.isContentEditable && !element.parentElement?.isContentEditable && visibleControl(element)
+    const allCandidates = [...root.querySelectorAll('button, input, [tabindex]')].filter(eligible)
+    // Slotted light descendants of a positive shadow host belong to its own
+    // native scope, not an additional top-level positive/ordinary stop.
+    const shadowHosts = allCandidates.filter(element => element.tabIndex > 0 && element.shadowRoot)
+    const candidates = allCandidates.filter(element => !shadowHosts.some(host => host !== element && host.contains(element)))
     const positiveCandidates = candidates.filter(element => element.tabIndex > 0).sort((a, b) => a.tabIndex - b.tabIndex)
     const ordinaryCandidates = candidates.filter(element => element.tabIndex === 0)
     const active = activeElementFor(root)
+    let deepActive = active
+    while (deepActive?.shadowRoot?.activeElement) deepActive = deepActive.shadowRoot.activeElement
+    const scopeStops = host => host?.shadowRoot
+        ? shadowBoundaryStops(host.shadowRoot.children, shadowEligible, deepActive, event.shiftKey) : []
     const skipped = skippedRadioStops([...positiveCandidates, ...ordinaryCandidates], active)
     const positive = positiveCandidates.filter(element => !skipped.has(element))
     const ordinary = ordinaryCandidates.filter(element => !skipped.has(element))
@@ -128,9 +176,16 @@ function handleDocumentKeydown(event, openDialogs) {
         const style = root.ownerDocument.defaultView?.getComputedStyle(root)
         const scrollable = (root.scrollHeight > root.clientHeight && ['auto', 'scroll'].includes(style?.overflowY))
             || (root.scrollWidth > root.clientWidth && ['auto', 'scroll'].includes(style?.overflowX))
-        control.focus({ preventScroll: !scrollable })
+        const internalStops = control.tabIndex > 0 ? scopeStops(control) : []
+        // Forward native entry visits the host itself unless it delegates
+        // focus. Reverse entry must reach the last stop in that open scope.
+        const destination = internalStops.length && (event.shiftKey || control.shadowRoot?.delegatesFocus)
+            ? (event.shiftKey ? internalStops[internalStops.length - 1] : internalStops[0]) : control
+        destination.focus({ preventScroll: !scrollable })
     }
-    const activePositiveIndex = positiveCandidates.indexOf(active)
+    const managedActive = positiveCandidates.includes(active) ? active
+        : positiveCandidates.find(host => host.shadowRoot && host.contains(active))
+    const activePositiveIndex = positiveCandidates.indexOf(managedActive)
     if (positive.length || activePositiveIndex >= 0) {
         // Positive tab stops are visited before the ordinary DOM sequence.
         // Native navigation among them may otherwise enter unrelated host
@@ -142,6 +197,12 @@ function handleDocumentKeydown(event, openDialogs) {
             return
         }
         if (activePositiveIndex >= 0) {
+            const internalStops = scopeStops(managedActive)
+            const innerIndex = internalStops.indexOf(deepActive)
+            if (internalStops.length && managedActive.shadowRoot && (
+                !event.shiftKey && (deepActive === managedActive || innerIndex >= 0 && innerIndex < internalStops.length - 1)
+                || event.shiftKey && (innerIndex > 0 || innerIndex === 0 && !managedActive.shadowRoot.delegatesFocus)
+            )) return // Native traversal stays within this positive scope.
             event.preventDefault()
             // A host can programmatically focus a skipped radio. Continue
             // from its actual position without escaping to a host tab stop.

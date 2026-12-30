@@ -4361,3 +4361,76 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`positive open-shadow host retains native internal Tab order inside modal (${entry})`, async page => {
+        for (const delegatesFocus of [false, true]) {
+            await page.evaluate(async ({ entry, delegatesFocus }) => {
+                const { CropperDialog, FreeShape } = await import(entry)
+                const wrapper = document.body.appendChild(document.createElement('main'))
+                const opener = wrapper.appendChild(document.createElement('button')); opener.id = 'scope-opener'
+                const outside = wrapper.appendChild(document.createElement('button')); outside.tabIndex = 2; outside.id = 'scope-outside'; opener.focus()
+                function makeMask(doc) {
+                    const mask = doc.createElement('div')
+                    mask.style.cssText = 'position:absolute;inset:0;pointer-events:auto'
+                    const prior = mask.appendChild(doc.createElement('button')); prior.tabIndex = 1; prior.id = 'scope-prior'
+                    const host = mask.appendChild(doc.createElement('section')); host.tabIndex = 1; host.id = 'scope-host'
+                    const shadow = host.attachShadow({ mode: 'open', delegatesFocus })
+                    const add = (name, tag, tabIndex) => { const node = shadow.appendChild(doc.createElement(tag)); node.id = name; if (tabIndex !== undefined) node.tabIndex = tabIndex; return node }
+                    add('inner-p2', 'input', 2); add('inner-p1', 'input', 1)
+                    add('inner-edit', 'textarea')
+                    const firstRadio = add('inner-radio-1', 'input'); firstRadio.type = 'radio'; firstRadio.name = 'inner-group'
+                    const selectedRadio = add('inner-radio-2', 'input'); selectedRadio.type = 'radio'; selectedRadio.name = 'inner-group'; selectedRadio.checked = true
+                    const disabled = add('inner-disabled', 'button'); disabled.disabled = true
+                    const innerHost = add('inner-host', 'div', 0)
+                    const nested = innerHost.attachShadow({ mode: 'open' }); const nestedButton = nested.appendChild(doc.createElement('button')); nestedButton.id = 'nested-button'; nestedButton.textContent = 'Nested'
+                    const editable = add('inner-editable', 'div'); editable.contentEditable = 'true'; editable.textContent = 'Editable'
+                    shadow.append(doc.createElement('slot'))
+                    const slotted = host.appendChild(doc.createElement('button')); slotted.id = 'slotted-control'; slotted.tabIndex = 2; slotted.textContent = 'Slotted'
+                    const last = mask.appendChild(doc.createElement('button')); last.tabIndex = 3; last.id = 'scope-next'
+                    return { mask, host, prior, last, shadow }
+                }
+                const standalone = makeMask(document); wrapper.append(standalone.mask); standalone.prior.focus()
+                const read = () => { let active = document.activeElement; while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement; return active?.id || active?.getAttribute('aria-label') || active?.textContent?.trim() || null }
+                window.positiveScope = { wrapper, opener, outside, standalone, makeMask, read, CropperDialog, FreeShape }
+            }, { entry, delegatesFocus })
+            const label = JSON.stringify({ entry, delegatesFocus })
+            const read = () => page.evaluate(() => window.positiveScope.read())
+            const next = async (key, name) => { await page.keyboard.press(key); assert.equal(await read(), name, label + ' ' + key) }
+            try {
+                const scopeOrder = []
+                for (let i = 0; i < 12; i++) {
+                    await page.keyboard.press('Tab'); const active = await read()
+                    if (active === 'scope-outside') break
+                    scopeOrder.push(active)
+                }
+                assert.deepEqual(scopeOrder, [ ...(delegatesFocus ? [] : ['scope-host']), 'inner-p1', 'inner-p2', 'inner-edit', 'inner-radio-2', 'inner-host', 'nested-button', 'inner-editable', 'slotted-control' ], label + ': standalone native order')
+                assert.equal(await read(), 'scope-outside', label)
+                for (const name of scopeOrder.slice().reverse()) await next('Shift+Tab', name)
+                await next('Shift+Tab', 'scope-prior')
+                await page.evaluate(async () => {
+                    const f = window.positiveScope; f.standalone.mask.remove(); f.opener.focus()
+                    const source = document.createElement('canvas'); source.width = source.height = 100
+                    const shape = new f.FreeShape()
+                    const strategy = { renderMask(size, owner) { f.modal = f.makeMask(owner); return f.modal.mask },
+                        getClipRegion(size) { return shape.getClipRegion(size) }, update() {}, destroy() { f.modal.mask.remove() } }
+                    f.dialog = new f.CropperDialog(source.toDataURL(), { toolbar: false, viewportSize: 240, shapeStrategy: strategy }).open()
+                })
+                await page.waitForFunction(() => !window.positiveScope.dialog.element.querySelector('.oe-cropper-btn--confirm').disabled)
+                const full = ['scope-prior', ...scopeOrder, 'scope-next', 'Image crop area', 'Cancel', 'Apply']
+                for (const name of full) await next('Tab', name)
+                await next('Tab', full[0])
+                for (const name of full.slice().reverse()) await next('Shift+Tab', name)
+                await page.evaluate(() => {
+                    const input = window.positiveScope.modal.shadow.querySelector('#inner-p1')
+                    input.focus(); input.addEventListener('keydown', event => { if (event.key === 'Tab') event.preventDefault() }, { once: true })
+                })
+                await next('Tab', 'inner-p1'); await next('Tab', 'inner-p2')
+                await page.keyboard.press('Escape')
+                assert.deepEqual(await page.evaluate(async () => ({ result: await window.positiveScope.dialog.result,
+                    active: window.positiveScope.read() })), { result: null, active: 'scope-opener' }, label)
+            } finally { await page.evaluate(() => { window.positiveScope.dialog?.destroy(); window.positiveScope.wrapper.remove(); delete window.positiveScope }) }
+        }
+    })
+}
