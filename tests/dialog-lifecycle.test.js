@@ -1184,3 +1184,83 @@ test('positive open-shadow focus scope delegates internal Tab and manages only d
     host.focus(); assert.equal(press(host, true), true); assert.equal(doc.activeElement, apply, 'scope wraps within the modal')
     dialog.cancel(); assert.equal(await dialog.result, null); assert.equal(doc.activeElement, opener)
 })
+
+test('implicit scroll boundary tries native focus but falls back without escaping when unsupported', async t => {
+    const doc = decodedImagePage(t)
+    let host, first, scroller, next, attempts = 0, scrollFocus = 0, outsideFocus = 0
+    const strategy = {
+        renderMask(size, owner) {
+            const mask = owner.createElement('div')
+            host = owner.createElement('div'); host.tabIndex = 1; mask.append(host)
+            const shadow = host.attachShadow({ mode: 'open' })
+            first = owner.createElement('button'); scroller = owner.createElement('div'); shadow.append(first, scroller)
+            scroller.style.overflowY = 'auto'
+            Object.defineProperties(scroller, { scrollHeight: { value: 500 }, clientHeight: { value: 60 } })
+            // This DOM adapter has no implicit focusability for overflow boxes.
+            const native = scroller.focus.bind(scroller)
+            scroller.focus = options => { attempts++; native(options) }
+            scroller.addEventListener('focus', () => scrollFocus++)
+            next = owner.createElement('button'); next.tabIndex = 3; mask.append(next)
+            return mask
+        },
+        getClipRegion({ width, height }) { return { type: 'rect', cx: width / 2, cy: height / 2, rx: width / 2, ry: height / 2 } },
+        update() {}, destroy() {},
+    }
+    const opener = doc.querySelector('button'); opener.tabIndex = 2; opener.focus()
+    opener.addEventListener('focus', () => outsideFocus++)
+    const dialog = new CropperDialog('portrait.png', { ownerDocument: doc, toolbar: false, shapeStrategy: strategy }).open()
+    t.after(() => dialog.destroy())
+    await new Promise(resolve => setImmediate(resolve))
+    const press = (target, shiftKey = false) => {
+        const event = new doc.defaultView.KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true, composed: true })
+        target.dispatchEvent(event); return event.defaultPrevented
+    }
+    first.focus()
+    assert.equal(press(first), true)
+    assert.equal(doc.activeElement, next, 'unsupported implicit focus falls through to the next modal scope')
+    assert.equal(attempts, 1, 'try the native implicit stop at the scope boundary')
+    assert.equal(press(next, true), true)
+    assert.equal(host.shadowRoot.activeElement, first, 'reverse entry falls back to the last definite control')
+    assert.equal(attempts, 2)
+    assert.equal(scroller.hasAttribute('tabindex'), false)
+    assert.equal(scrollFocus, 0); assert.equal(outsideFocus, 0)
+    dialog.cancel(); assert.equal(await dialog.result, null); assert.equal(doc.activeElement, opener)
+})
+
+test('a delegating positive scope with only an unsupported implicit scroll stop is skipped safely', async t => {
+    const doc = decodedImagePage(t)
+    let next, scroller, attempts = 0
+    const strategy = {
+        renderMask(size, owner) {
+            const mask = owner.createElement('div'), host = owner.createElement('div')
+            host.tabIndex = 1; mask.append(host)
+            const shadow = host.attachShadow({ mode: 'open', delegatesFocus: true })
+            // This DOM adapter does not implement delegatesFocus or implicit
+            // scroll focus. Model the former; let its native focus reject the latter.
+            Object.defineProperty(shadow, 'delegatesFocus', { value: true })
+            scroller = owner.createElement('div'); shadow.append(scroller)
+            scroller.style.overflowY = 'scroll'
+            Object.defineProperties(scroller, { scrollHeight: { value: 500 }, clientHeight: { value: 60 } })
+            const native = scroller.focus.bind(scroller)
+            scroller.focus = options => { attempts++; native(options) }
+            next = owner.createElement('button'); next.tabIndex = 3; mask.append(next)
+            return mask
+        },
+        getClipRegion({ width, height }) { return { type: 'rect', cx: width / 2, cy: height / 2, rx: width / 2, ry: height / 2 } },
+        update() {}, destroy() {},
+    }
+    const opener = doc.querySelector('button'); opener.tabIndex = 2; opener.focus()
+    const dialog = new CropperDialog('portrait.png', { ownerDocument: doc, toolbar: false, shapeStrategy: strategy }).open()
+    t.after(() => dialog.destroy())
+    await new Promise(resolve => setImmediate(resolve))
+    const panel = dialog.element.querySelector('[role="dialog"]')
+    const apply = dialog.element.querySelector('.oe-cropper-btn--confirm')
+    const press = (target, shiftKey = false) => {
+        const event = new doc.defaultView.KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true, composed: true })
+        target.dispatchEvent(event); return event.defaultPrevented
+    }
+    panel.focus(); assert.equal(press(panel), true); assert.equal(doc.activeElement, next)
+    assert.equal(press(next, true), true); assert.equal(doc.activeElement, apply)
+    assert.equal(attempts, 2); assert.equal(scroller.hasAttribute('tabindex'), false)
+    dialog.cancel(); assert.equal(await dialog.result, null); assert.equal(doc.activeElement, opener)
+})

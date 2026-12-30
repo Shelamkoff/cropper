@@ -4434,3 +4434,74 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         }
     })
 }
+
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`implicit native scroll stops retain the standalone order in positive open shadow scope (${entry})`, async page => {
+        for (const delegatesFocus of [false, true]) for (const profile of ['implicit', 'explicit', 'negative', 'empty', 'child', 'child-negative', 'hidden', 'interior', 'only']) {
+            await page.evaluate(async ({ entry, delegatesFocus, profile }) => {
+                const { CropperDialog, FreeShape } = await import(entry)
+                const wrapper = document.body.appendChild(document.createElement('main'))
+                const opener = wrapper.appendChild(document.createElement('button')); opener.id = 'scroll-opener'
+                const outside = wrapper.appendChild(document.createElement('button')); outside.tabIndex = 2; outside.id = 'scroll-outside'; opener.focus()
+                function makeMask(doc) {
+                    const mask = doc.createElement('div'); mask.style.cssText = 'position:absolute;inset:0;pointer-events:auto'
+                    const prior = mask.appendChild(doc.createElement('button')); prior.tabIndex = 1; prior.id = 'scroll-prior'
+                    const host = mask.appendChild(doc.createElement('div')); host.tabIndex = 1; host.id = 'scroll-host'
+                    const shadow = host.attachShadow({ mode: 'open', delegatesFocus })
+                    const add = (parent, tag, id) => { const element = parent.appendChild(doc.createElement(tag)); element.id = id; return element }
+                    if (profile !== 'only') add(shadow, 'button', 'scroll-button')
+                    const scroller = add(shadow, 'div', 'implicit-scroll')
+                    scroller.style.cssText = `width:150px;height:60px;overflow:${profile === 'hidden' ? 'hidden' : 'auto'};background:white`
+                    if (profile === 'explicit') scroller.tabIndex = 0
+                    if (profile === 'negative') scroller.tabIndex = -1
+                    const contents = add(scroller, 'div', 'scroll-contents'); contents.style.height = profile === 'empty' ? '30px' : '500px'
+                    if (profile === 'child' || profile === 'child-negative') {
+                        const child = add(contents, 'button', 'scroll-child'); if (profile === 'child-negative') child.tabIndex = -1
+                    } else contents.textContent = 'Native scrolling text'
+                    if (profile === 'interior') add(shadow, 'button', 'scroll-after')
+                    const last = mask.appendChild(doc.createElement('button')); last.tabIndex = 3; last.id = 'scroll-next'
+                    return { mask, host, prior, last, scroller }
+                }
+                const standalone = makeMask(document); wrapper.append(standalone.mask); standalone.prior.focus()
+                const read = () => { let active = document.activeElement; while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement; return active?.id || active?.getAttribute('aria-label') || active?.textContent?.trim() || null }
+                window.implicitScope = { wrapper, opener, outside, standalone, makeMask, read, CropperDialog, FreeShape }
+            }, { entry, delegatesFocus, profile })
+            const label = JSON.stringify({ entry, delegatesFocus, profile })
+            const read = () => page.evaluate(() => window.implicitScope.read())
+            const next = async (key, name) => { await page.keyboard.press(key); assert.equal(await read(), name, label + ' ' + key) }
+            try {
+                const native = []
+                for (let i = 0; i < 8; i++) {
+                    await page.keyboard.press('Tab'); const active = await read()
+                    if (active === 'scroll-outside') break
+                    native.push(active)
+                }
+                assert.equal(await read(), 'scroll-outside', label + ': native positive scope boundary')
+                const implicitSupported = native.includes('implicit-scroll')
+                if (['implicit', 'child-negative', 'interior', 'only'].includes(profile)) {
+                    // Browser native implicit focus policies vary. The modal must
+                    // match the actual standalone sequence, not invent tabindex.
+                    assert.equal(await page.evaluate(() => window.implicitScope.standalone.scroller.hasAttribute('tabindex')), false, label)
+                } else assert.equal(implicitSupported, profile === 'explicit', label + ': explicit/nonoverflow/child controls')
+                for (const name of native.slice().reverse()) await next('Shift+Tab', name)
+                await next('Shift+Tab', 'scroll-prior')
+                await page.evaluate(async () => {
+                    const f = window.implicitScope; f.standalone.mask.remove(); f.opener.focus()
+                    const source = document.createElement('canvas'); source.width = source.height = 100; const shape = new f.FreeShape()
+                    const strategy = { renderMask(size, owner) { f.modal = f.makeMask(owner); return f.modal.mask },
+                        getClipRegion(size) { return shape.getClipRegion(size) }, update() {}, destroy() { f.modal.mask.remove() } }
+                    f.dialog = new f.CropperDialog(source.toDataURL(), { toolbar: false, viewportSize: 240, shapeStrategy: strategy }).open()
+                })
+                await page.waitForFunction(() => !window.implicitScope.dialog.element.querySelector('.oe-cropper-btn--confirm').disabled)
+                const full = ['scroll-prior', ...native, 'scroll-next', 'Image crop area', 'Cancel', 'Apply']
+                for (const name of full) await next('Tab', name)
+                await next('Tab', full[0]); for (const name of full.slice().reverse()) await next('Shift+Tab', name)
+                assert.equal(await page.evaluate(() => window.implicitScope.modal.scroller.getAttribute('tabindex')), profile === 'explicit' ? '0' : profile === 'negative' ? '-1' : null, label + ': no author tabindex changes')
+                await page.keyboard.press('Escape')
+                assert.deepEqual(await page.evaluate(async () => ({ result: await window.implicitScope.dialog.result,
+                    active: window.implicitScope.read() })), { result: null, active: 'scroll-opener' }, label)
+            } finally { await page.evaluate(() => { window.implicitScope.dialog?.destroy(); window.implicitScope.wrapper.remove(); delete window.implicitScope }) }
+        }
+    })
+}

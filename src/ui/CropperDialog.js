@@ -92,7 +92,7 @@ const SHADOW_TAB_CANDIDATE = 'button, input, select, textarea, a[href], area[hre
  * The browser still handles Tab between its internal stops. Nested open scopes
  * and assigned slots occupy their own place in the containing native sequence.
  */
-function shadowBoundaryStops(elements, eligible, active, backward) {
+function shadowBoundaryStops(elements, eligible, implicit, active, backward) {
     const entries = []
     const visit = element => {
         if (element.closest('[hidden], [inert]')) return
@@ -102,15 +102,19 @@ function shadowBoundaryStops(elements, eligible, active, backward) {
             if (element.hasAttribute('tabindex') && element.tabIndex < 0) return
             const assigned = slot ? element.assignedElements?.({ flatten: true }) : null
             const children = shadow?.children ?? (assigned?.length ? assigned : element.children)
-            const nested = shadowBoundaryStops(children, eligible, active, backward)
+            const nested = shadowBoundaryStops(children, eligible, implicit, active, backward)
             const self = eligible(element) && !shadow?.delegatesFocus ? [element] : []
             if (self.length || nested.length) entries.push({ index: Math.max(0, element.tabIndex), stops: [...self, ...nested] })
             return
         }
+        const previousCount = entries.length
         if (element.matches(SHADOW_TAB_CANDIDATE) && eligible(element)) {
             entries.push({ index: Math.max(0, element.tabIndex), stops: [element], control: element })
         }
         for (const child of element.children) visit(child)
+        // Some browsers make a scroll region with no sequentially focusable
+        // descendants a native stop even though tabIndex still reports -1.
+        if (entries.length === previousCount && implicit(element)) entries.push({ index: 0, stops: [element] })
     }
     for (const element of elements) visit(element)
     const order = entry => entry.index > 0 ? entry.index : Infinity
@@ -154,10 +158,26 @@ function handleDocumentKeydown(event, openDialogs) {
     const positiveCandidates = candidates.filter(element => element.tabIndex > 0).sort((a, b) => a.tabIndex - b.tabIndex)
     const ordinaryCandidates = candidates.filter(element => element.tabIndex === 0)
     const active = activeElementFor(root)
-    let deepActive = active
-    while (deepActive?.shadowRoot?.activeElement) deepActive = deepActive.shadowRoot.activeElement
+    const deepestFocus = () => {
+        let element = activeElementFor(root)
+        while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
+        return element
+    }
+    const deepActive = deepestFocus()
+    const implicitStops = new Set()
+    const implicitScrollable = element => {
+        if (element.hasAttribute('tabindex') || element.tabIndex >= 0 || element.isContentEditable) return false
+        const horizontal = element.scrollWidth > element.clientWidth
+        const vertical = element.scrollHeight > element.clientHeight
+        if (!horizontal && !vertical || !visibleControl(element)) return false
+        const style = view?.getComputedStyle(element)
+        const scrollable = overflow => overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay'
+        if (!(horizontal && scrollable(style?.overflowX) || vertical && scrollable(style?.overflowY))) return false
+        implicitStops.add(element)
+        return true
+    }
     const scopeStops = host => host?.shadowRoot
-        ? shadowBoundaryStops(host.shadowRoot.children, shadowEligible, deepActive, event.shiftKey) : []
+        ? shadowBoundaryStops(host.shadowRoot.children, shadowEligible, implicitScrollable, deepActive, event.shiftKey) : []
     const skipped = skippedRadioStops([...positiveCandidates, ...ordinaryCandidates], active)
     const positive = positiveCandidates.filter(element => !skipped.has(element))
     const ordinary = ordinaryCandidates.filter(element => !skipped.has(element))
@@ -172,16 +192,40 @@ function handleDocumentKeydown(event, openDialogs) {
     const last = /** @type {HTMLElement} */ (focusable[focusable.length - 1])
     // In a constrained, scrollable dialog, wrapping focus must also reveal
     // the destination. Ordinary dialogs retain their no-scroll behavior.
-    const focusBoundary = control => {
+    const focusControl = control => {
         const style = root.ownerDocument.defaultView?.getComputedStyle(root)
         const scrollable = (root.scrollHeight > root.clientHeight && ['auto', 'scroll'].includes(style?.overflowY))
             || (root.scrollWidth > root.clientWidth && ['auto', 'scroll'].includes(style?.overflowX))
-        const internalStops = control.tabIndex > 0 ? scopeStops(control) : []
-        // Forward native entry visits the host itself unless it delegates
-        // focus. Reverse entry must reach the last stop in that open scope.
-        const destination = internalStops.length && (event.shiftKey || control.shadowRoot?.delegatesFocus)
-            ? (event.shiftKey ? internalStops[internalStops.length - 1] : internalStops[0]) : control
-        destination.focus({ preventScroll: !scrollable })
+        const optional = implicitStops.has(control)
+        const before = optional ? deepestFocus() : null
+        control.focus({ preventScroll: !scrollable })
+        if (!optional) return true
+        // Implicit native scroll stops are a browser capability, not a
+        // tabindex we assign. If focus fails, continue to the next boundary.
+        // Respect deliberate focus redirection by a host callback as well.
+        const after = deepestFocus()
+        return after === control || after !== before
+    }
+    const focusBoundary = control => {
+        const visited = new Set()
+        while (control && !visited.has(control)) {
+            visited.add(control)
+            const internalStops = control.tabIndex > 0 ? scopeStops(control) : []
+            // Forward entry visits a nondelegating host itself; reverse entry
+            // visits the last native control. Try optional implicit stops in
+            // sequence without leaving the modal on browsers lacking support.
+            if (!internalStops.length || !event.shiftKey && !control.shadowRoot?.delegatesFocus) {
+                focusControl(control)
+                return
+            }
+            const ordered = event.shiftKey ? [...internalStops].reverse() : internalStops
+            if (ordered.some(focusControl)) return
+            if (!control.shadowRoot?.delegatesFocus) { focusControl(control); return }
+            const index = focusable.indexOf(control)
+            if (index < 0) break
+            control = focusable[(index + (event.shiftKey ? -1 : 1) + focusable.length) % focusable.length]
+        }
+        focusControl(root)
     }
     const managedActive = positiveCandidates.includes(active) ? active
         : positiveCandidates.find(host => host.shadowRoot && host.contains(active))
@@ -199,10 +243,19 @@ function handleDocumentKeydown(event, openDialogs) {
         if (activePositiveIndex >= 0) {
             const internalStops = scopeStops(managedActive)
             const innerIndex = internalStops.indexOf(deepActive)
-            if (internalStops.length && managedActive.shadowRoot && (
-                !event.shiftKey && (deepActive === managedActive || innerIndex >= 0 && innerIndex < internalStops.length - 1)
-                || event.shiftKey && (innerIndex > 0 || innerIndex === 0 && !managedActive.shadowRoot.delegatesFocus)
-            )) return // Native traversal stays within this positive scope.
+            if (internalStops.length && managedActive.shadowRoot) {
+                const remaining = event.shiftKey ? internalStops.slice(0, Math.max(0, innerIndex)).reverse()
+                    : deepActive === managedActive ? internalStops : innerIndex >= 0 ? internalStops.slice(innerIndex + 1) : []
+                // A definite internal stop or the nondelegating host guarantees
+                // native traversal stays within this scope. Optional tail stops
+                // alone need a guarded focus attempt at the modal boundary.
+                if (event.shiftKey && innerIndex >= 0 && !managedActive.shadowRoot.delegatesFocus
+                    || remaining.some(control => !implicitStops.has(control))) return
+                if (remaining.length) {
+                    event.preventDefault()
+                    if (remaining.some(focusControl)) return
+                }
+            }
             event.preventDefault()
             // A host can programmatically focus a skipped radio. Continue
             // from its actual position without escaping to a host tab stop.
