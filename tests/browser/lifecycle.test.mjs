@@ -3732,3 +3732,94 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
         assert.equal(await page.evaluate(() => window.toolbarReceiver.toolbar.onAction), null)
     })
 }
+
+for (const modulePath of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser('component theme colors keep their cropper-token precedence (' + modulePath + ')', async page => {
+        const results = await page.evaluate(async modulePath => {
+            const { Cropper, CropperDialog, cropperStylesUrl } = await import(modulePath)
+            const stylesheet = document.createElement('link')
+            stylesheet.rel = 'stylesheet'
+            stylesheet.href = cropperStylesUrl
+            await new Promise((resolve, reject) => {
+                stylesheet.onload = resolve
+                stylesheet.onerror = reject
+                document.head.append(stylesheet)
+            })
+            document.querySelectorAll('link[rel="stylesheet"]').forEach(link => {
+                if (link !== stylesheet) link.remove()
+            })
+            const source = document.createElement('canvas').toDataURL()
+            const output = []
+            const project = {
+                '--oe-card': 'rgb(21, 22, 23)',
+                '--oe-text-1': 'rgb(24, 25, 26)',
+                '--oe-text-2': 'rgb(27, 28, 29)',
+                '--oe-border': 'rgb(30, 31, 32)',
+                '--oe-surface-2': 'rgb(33, 34, 35)',
+            }
+            const custom = {
+                '--oe-cropper-dialog-bg': 'rgb(11, 12, 13)',
+                '--oe-cropper-text': 'rgb(14, 15, 16)',
+                '--oe-cropper-text-muted': 'rgb(17, 18, 19)',
+                '--oe-cropper-border': 'rgb(40, 41, 42)',
+                '--oe-cropper-surface': 'rgb(43, 44, 45)',
+                '--oe-cropper-mask-color': 'rgba(46, 47, 48, 0.4)',
+                '--oe-cropper-btn-hover': 'rgba(49, 50, 51, 0.3)',
+            }
+            const apply = (host, tokens) => Object.entries(tokens).forEach(([name, value]) => host.style.setProperty(name, value))
+            for (const theme of ['dark', 'light', 'ambient-light']) {
+                for (const mode of ['default', 'project', 'custom']) {
+                    const host = document.createElement('main')
+                    document.body.append(host)
+                    if (theme === 'ambient-light') host.classList.add('oe-theme-light')
+                    if (mode !== 'default') apply(host, project)
+                    if (mode === 'custom') apply(host, custom)
+                    const options = { theme: theme === 'light' ? 'light' : 'dark', viewportSize: 128,
+                        shape: { type: 'rectangle', aspectRatio: 2 } }
+                    const dialog = new CropperDialog(source, options).open(host)
+                    const inline = new Cropper({ ...options, source, container: host })
+                    try {
+                        await new Promise((resolve, reject) => {
+                            inline.once('ready', resolve)
+                            inline.once('error', ({ error }) => reject(error))
+                        })
+                        while (dialog.element.querySelector('.oe-cropper-btn--confirm').disabled) {
+                            await new Promise(resolve => requestAnimationFrame(resolve))
+                        }
+                        const find = selector => dialog.element.querySelector(selector)
+                        const style = selector => getComputedStyle(find(selector))
+                        output.push({
+                            theme, mode,
+                            background: style('.oe-cropper-dialog').backgroundColor,
+                            text: style('.oe-cropper-title').color,
+                            muted: style('.oe-cropper-toolbar__btn--zoom-in').color,
+                            border: style('.oe-cropper-toolbar__slider').backgroundColor,
+                            surface: style('.oe-cropper-toolbar__group').backgroundColor,
+                            mask: style('.oe-cropper-mask--rect').backgroundColor,
+                            inlineMask: getComputedStyle(inline.element.querySelector('.oe-cropper-mask--rect')).backgroundColor,
+                            hover: getComputedStyle(dialog.element).getPropertyValue('--_btn-hover').trim(),
+                        })
+                    } finally { inline.destroy(); dialog.destroy(); host.remove() }
+                }
+            }
+            return output
+        }, modulePath)
+        for (const result of results) {
+            const { theme, mode } = result
+            const light = theme !== 'dark'
+            const custom = mode === 'custom'
+            const project = mode === 'project'
+            const mask = custom ? 'rgba(46, 47, 48, 0.4)' : light ? 'rgba(0, 0, 0, 0.5)' : 'rgba(0, 0, 0, 0.6)'
+            assert.deepEqual(result, {
+                theme, mode,
+                background: custom ? 'rgb(11, 12, 13)' : project ? 'rgb(21, 22, 23)' : light ? 'rgb(255, 255, 255)' : 'rgb(26, 26, 26)',
+                text: custom ? 'rgb(14, 15, 16)' : project ? 'rgb(24, 25, 26)' : light ? 'rgb(26, 26, 26)' : 'rgb(229, 229, 229)',
+                muted: custom ? 'rgb(17, 18, 19)' : project ? 'rgb(27, 28, 29)' : light ? 'rgb(102, 102, 102)' : 'rgb(170, 170, 170)',
+                border: custom ? 'rgb(40, 41, 42)' : project ? 'rgb(30, 31, 32)' : light ? 'rgb(221, 221, 221)' : 'rgb(51, 51, 51)',
+                surface: custom ? 'rgb(43, 44, 45)' : project ? 'rgb(33, 34, 35)' : light ? 'rgb(245, 245, 245)' : 'rgb(37, 37, 37)',
+                mask, inlineMask: mask,
+                hover: custom ? 'rgba(49, 50, 51, 0.3)' : light ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.1)',
+            })
+        }
+    })
+}

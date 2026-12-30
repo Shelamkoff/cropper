@@ -114,6 +114,8 @@ In rectangular output, a circular crop fits the shorter side and is centered on 
 
 For a decoded responsive image element (`srcset` or `picture`) using a blob URL, the cropper retains the selected resource’s physical pixels when the owner window can produce the decoded bitmap and encode its full-size canvas. This works even if the caller has already revoked the URL. If those native operations are unavailable, it retains the synchronous density-corrected snapshot instead. The `ready.imageSize` reports the dimensions of the owned image; viewport coordinates remain CSS pixels.
 
+To customize the component colors in either theme, set `--oe-cropper-dialog-bg`, `--oe-cropper-text`, `--oe-cropper-text-muted`, `--oe-cropper-border`, `--oe-cropper-surface`, `--oe-cropper-mask-color` or `--oe-cropper-btn-hover` on a host ancestor or on the component. These tokens take precedence over the corresponding project-wide fallbacks and theme defaults, whether light styling comes from the option or the host theme.
+
 ## Instance APIs
 
 ### `Cropper`

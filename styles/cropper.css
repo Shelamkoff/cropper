@@ -26,13 +26,13 @@
 .oe-cropper-overlay.oe-theme-light,
 .oe-theme-light .oe-cropper-viewport,
 .oe-cropper-viewport.oe-theme-light {
-    --_dialog-bg: var(--oe-card, #fff);
-    --_text: var(--oe-text-1, #1a1a1a);
-    --_text-muted: var(--oe-text-2, #666);
-    --_border: var(--oe-border, #ddd);
-    --_surface: var(--oe-surface-2, #f5f5f5);
-    --_mask-color: rgba(0, 0, 0, 0.5);
-    --_btn-hover: rgba(0, 0, 0, 0.08);
+    --_dialog-bg: var(--oe-cropper-dialog-bg, var(--oe-card, #fff));
+    --_text: var(--oe-cropper-text, var(--oe-text-1, #1a1a1a));
+    --_text-muted: var(--oe-cropper-text-muted, var(--oe-text-2, #666));
+    --_border: var(--oe-cropper-border, var(--oe-border, #ddd));
+    --_surface: var(--oe-cropper-surface, var(--oe-surface-2, #f5f5f5));
+    --_mask-color: var(--oe-cropper-mask-color, rgba(0, 0, 0, 0.5));
+    --_btn-hover: var(--oe-cropper-btn-hover, rgba(0, 0, 0, 0.08));
 }
 
 /* ── Overlay ────────────────────────────────────────────── */
