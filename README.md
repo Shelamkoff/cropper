@@ -57,7 +57,7 @@ dialog.destroy()
 
 `result` settles exactly once. Confirmation resolves it with a `Blob`; cancellation, an aborted `signal`, or destruction resolves it with `null`. Closing the topmost dialog restores the control that invoked it when that control is still focusable inside the surviving dialog, falling back to that dialog if needed. Closing the last dialog restores its connected host control. Custom controls can consume Escape or Tab using `preventDefault()`; the dialog handles only events that have not already been consumed.
 
-An empty or whitespace-only visible title hides the heading; the dialog still has the nonblank localized `locale.title` or the default accessible name “Crop image”.
+An empty or whitespace-only visible title hides the heading; the dialog still has the nonblank localized `locale.title` or the default accessible name “Crop image”. Blank action labels fall back to their nonblank localized or English defaults so dialog and toolbar controls remain named.
 
 ## Embedded cropper
 

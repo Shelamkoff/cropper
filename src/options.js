@@ -41,3 +41,8 @@ export function readOptions(input, fields, nested = Object.keys(nestedFields)) {
     }
     return options
 }
+
+/** Choose the first usable action label without stripping deliberate spacing. */
+export function actionLabel(...labels) {
+    return labels.find(label => typeof label === 'string' && label.trim())
+}

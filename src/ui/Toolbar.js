@@ -1,4 +1,5 @@
 import { clamp } from '../utils.js'
+import { actionLabel } from '../options.js'
 
 /** @type {import('../types.d.ts').CropperLocale} */
 const DEFAULT_LOCALE = {
@@ -181,7 +182,7 @@ export class Toolbar {
      * @returns {string}
      */
     #t(key) {
-        return this.#locale[key] ?? DEFAULT_LOCALE[key]
+        return actionLabel(this.#locale[key], DEFAULT_LOCALE[key])
     }
 
     /**

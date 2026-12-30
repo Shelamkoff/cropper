@@ -34,6 +34,33 @@ test('a toolbar owner can temporarily replace and restore its action callback', 
     assert.equal(toolbar.onAction, null)
 })
 
+test('blank localized action labels preserve usable dialog and toolbar controls', async t => {
+    const doc = page(t)
+    const locale = { confirm: ' ', cancel: '', zoomIn: '', zoomOut: '\t', rotateLeft: ' ', rotateRight: '  ', reset: ' ' }
+    const dialog = new CropperDialog('unused.png', {
+        ownerDocument: doc, locale, limits: { allowRotation: true },
+        confirmText: '  ', cancelText: '',
+    })
+    t.after(() => dialog.destroy())
+    const root = dialog.element
+    assert.deepEqual([...root.querySelectorAll('button')].map(button =>
+        (button.getAttribute('aria-label') ?? button.textContent).trim()
+    ), ['Zoom out', 'Zoom in', 'Rotate left', 'Rotate right', 'Reset', 'Cancel', 'Apply'])
+    assert.equal(root.querySelector('input[type="range"]').getAttribute('aria-label'), 'Zoom out / Zoom in')
+    dialog.destroy()
+    assert.equal(await dialog.result, null)
+
+    const localized = new CropperDialog('unused.png', {
+        ownerDocument: doc, toolbar: false,
+        confirmText: ' ', cancelText: 'Вернуться',
+        locale: { confirm: 'Сохранить', cancel: 'Отмена' },
+    })
+    t.after(() => localized.destroy())
+    assert.deepEqual([...localized.element.querySelectorAll('button')].map(button =>
+        button.textContent
+    ), ['Вернуться', 'Сохранить'])
+})
+
 test('modal titles keep a nonblank accessible name even when the heading is hidden', async t => {
     const doc = page(t)
     for (const [options, heading, label] of [

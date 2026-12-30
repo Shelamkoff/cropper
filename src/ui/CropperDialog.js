@@ -1,5 +1,5 @@
 import { Cropper, getViewportCenter } from '../Cropper.js'
-import { readOptions } from '../options.js'
+import { actionLabel, readOptions } from '../options.js'
 import { Toolbar } from './Toolbar.js'
 import { clamp, isHTMLElement, resolveOwnerDocument } from '../utils.js'
 
@@ -271,7 +271,7 @@ export class CropperDialog {
         this.#cancelButton = document.createElement('button')
         this.#cancelButton.type = 'button'
         this.#cancelButton.className = 'oe-cropper-btn oe-cropper-btn--cancel'
-        this.#cancelButton.textContent = opts.cancelText ?? opts.locale?.cancel ?? 'Cancel'
+        this.#cancelButton.textContent = actionLabel(opts.cancelText, opts.locale?.cancel, 'Cancel')
         this.#cancelButton.addEventListener('click', () => this.cancel(), {
             signal: this.#listenerController.signal,
         })
@@ -279,7 +279,7 @@ export class CropperDialog {
         this.#confirmButton = document.createElement('button')
         this.#confirmButton.type = 'button'
         this.#confirmButton.className = 'oe-cropper-btn oe-cropper-btn--confirm'
-        this.#confirmButton.textContent = opts.confirmText ?? opts.locale?.confirm ?? 'Apply'
+        this.#confirmButton.textContent = actionLabel(opts.confirmText, opts.locale?.confirm, 'Apply')
         this.#confirmButton.disabled = true
         this.#confirmButton.addEventListener('click', () => { void this.#handleConfirm() }, {
             signal: this.#listenerController.signal,

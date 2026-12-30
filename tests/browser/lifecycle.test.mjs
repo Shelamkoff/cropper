@@ -3409,3 +3409,27 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) for (const tag
         } finally { await page.evaluate(() => window.mediaMaskCropper.destroy()) }
     })
 }
+
+testInBrowser('blank translations do not remove the native names of crop dialog actions', async page => {
+    await page.evaluate(async () => {
+        const { CropperDialog } = await import('/src/index.js')
+        const source = document.createElement('canvas')
+        source.width = source.height = 32
+        source.getContext('2d').fillRect(0, 0, 32, 32)
+        window.labelDialog = new CropperDialog(source.toDataURL(), {
+            limits: { allowRotation: true },
+            locale: {
+                confirm: ' ', cancel: '', zoomIn: '', zoomOut: ' ',
+                rotateLeft: ' ', rotateRight: '', reset: '',
+            },
+            confirmText: ' ', cancelText: '',
+        }).open()
+    })
+    await page.waitForFunction(() => !document.querySelector('.oe-cropper-btn--confirm').disabled)
+    for (const name of ['Zoom out', 'Zoom in', 'Rotate left', 'Rotate right', 'Reset', 'Cancel', 'Apply']) {
+        assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1, name)
+    }
+    assert.equal(await page.getByRole('slider', { name: 'Zoom out / Zoom in', exact: true }).count(), 1)
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.labelDialog.result), null)
+})
