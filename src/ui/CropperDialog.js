@@ -6,22 +6,56 @@ import { clamp, isHTMLElement, resolveOwnerDocument } from '../utils.js'
 /** @type {import('../types.d.ts').TransformLimits} */
 const DEFAULT_LIMITS = { minScale: 0.2, maxScale: 10, allowRotation: false }
 
-/** @type {WeakMap<Document, { dialogs: CropperDialog[], handler: (event: KeyboardEvent) => void }>} */
-const dialogStates = new WeakMap()
+// Compatible independently evaluated modules cooperate only while their
+// owner document has open dialogs or is retiring one. The protocol is
+// versioned; entries expose closure capabilities rather than private brands.
+const dialogStackKey = Symbol.for('@shelamkoff/cropper/dialog-stack/v1')
+const fallbackDialogStates = new WeakMap()
 
-/** @type {WeakMap<Node, HTMLElement | null>} */
+function dialogState(document, create = false) {
+    const fallback = fallbackDialogStates.get(document)
+    if (fallback) return fallback
+    const descriptor = Object.getOwnPropertyDescriptor(document, dialogStackKey)
+    const shared = descriptor?.value
+    if (shared?.version === 1) return shared
+    if (!create) return undefined
+
+    const state = { version: 1, dialogs: [], handler: null, retiring: 0, retiringFocus: new WeakMap() }
+    // Preserve same-module behavior in partial/non-extensible documents
+    // without replacing a host-owned property or a different protocol.
+    if (!descriptor) {
+        try {
+            Object.defineProperty(document, dialogStackKey, { value: state, configurable: true })
+            return state
+        } catch { /* use the local fallback */ }
+    }
+    fallbackDialogStates.set(document, state)
+    return state
+}
+
+function releaseDialogState(document, state) {
+    if (state.dialogs.length || state.handler || state.retiring) return
+    if (fallbackDialogStates.get(document) === state) fallbackDialogStates.delete(document)
+    if (Object.getOwnPropertyDescriptor(document, dialogStackKey)?.value === state) {
+        try { delete document[dialogStackKey] } catch { /* host changed the property */ }
+    }
+}
+
+/** Local retirement also preserves same-module focus across DOM adoption. */
 const retiringFocus = new WeakMap()
 
 /** Preserve the host opener when a custom cleanup opens a successor modal. */
-function restorationTarget(element) {
+function restorationTarget(element, document) {
+    const shared = dialogState(document)?.retiringFocus
     let target = element
     const visited = new Set()
     for (let node = target; node;) {
-        if (retiringFocus.has(node)) {
+        const retirement = retiringFocus.has(node) ? retiringFocus : shared?.has(node) ? shared : null
+        if (retirement) {
             // A host can have moved the previous opener into a closing dialog.
             if (visited.has(node)) return null
             visited.add(node)
-            target = retiringFocus.get(node)
+            target = retirement.get(node)
             node = target
         } else {
             node = node.parentNode ?? node.host
@@ -64,7 +98,7 @@ function hasIdCollision(document, tree, id, owner) {
 
 /** @param {Document} document */
 function topDialog(document) {
-    const dialogs = dialogStates.get(document)?.dialogs
+    const dialogs = dialogState(document)?.dialogs
     return dialogs?.[dialogs.length - 1]
 }
 
@@ -315,47 +349,40 @@ function handleDocumentKeydown(event, openDialogs) {
     }
 }
 
-/**
- * @param {CropperDialog} dialog
- * @param {Document} document
- */
+/** Register one compatible stack entry in the owner's document. */
 function registerOpenDialog(dialog, document) {
-    let state = dialogStates.get(document)
-    if (!state) {
-        // Publish the stack entry before registration so open() can unwind
-        // a partial listener install through the normal removal path.
-        const dialogs = [dialog]
-        const handler = event => handleDocumentKeydown(event, dialogs)
-        state = { dialogs, handler }
-        dialogStates.set(document, state)
-        try {
-            document.addEventListener('keydown', handler)
-        } finally {
-            // A synchronous abort may retire this stack before the add completes.
-            if (dialogStates.get(document) !== state) document.removeEventListener('keydown', handler)
-        }
-        return
-    }
+    const state = dialogState(document, true)
     state.dialogs.push(dialog)
+    if (state.handler) return
+
+    // Publish the entry and handler before native registration. A synchronous
+    // abort or successor can retire or replace the handler during the call.
+    const handler = event => handleDocumentKeydown(event, state.dialogs)
+    state.handler = handler
+    try {
+        document.addEventListener('keydown', handler)
+    } finally {
+        if (dialogState(document) !== state || state.handler !== handler) {
+            document.removeEventListener('keydown', handler)
+        }
+    }
 }
 
-/**
- * @param {CropperDialog} dialog
- * @param {Document} document
- * @returns {boolean} whether the dialog was the top-most dialog
- */
+/** Remove one stack entry; return whether it was the topmost dialog. */
 function unregisterOpenDialog(dialog, document) {
-    const state = dialogStates.get(document)
+    const state = dialogState(document)
     if (!state) return false
     const openDialogs = state.dialogs
     const index = openDialogs.lastIndexOf(dialog)
     if (index === -1) return false
     const wasTop = index === openDialogs.length - 1
     openDialogs.splice(index, 1)
-    if (openDialogs.length === 0) {
-        document.removeEventListener('keydown', state.handler)
-        dialogStates.delete(document)
+    if (openDialogs.length === 0 && state.handler) {
+        const handler = state.handler
+        state.handler = null
+        document.removeEventListener('keydown', handler)
     }
+    releaseDialogState(document, state)
     return wasTop
 }
 
@@ -384,6 +411,7 @@ export class CropperDialog {
     /** @type {boolean} */ #settled = false
     /** @type {boolean} */ #confirming = false
     /** @type {HTMLElement | null} */ #previousFocus = null
+    #stackEntry = null
     /** @type {AbortSignal | null} */ #signal = null
     /** @type {(() => void) | null} */ #abortHandler = null
     /** @type {AbortController} */ #listenerController
@@ -516,16 +544,17 @@ export class CropperDialog {
         this.#ensureUniqueIds(container)
         let active = activeElementFor(container)
         while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
-        this.#previousFocus = isHTMLElement(active) ? restorationTarget(active) : null
+        this.#previousFocus = isHTMLElement(active) ? restorationTarget(active, document) : null
+        const entry = this.#stackEntry ??= this.#createStackEntry()
         // A connection callback can open another dialog or settle this one.
         this.#state = 'open'
         try {
-            registerOpenDialog(this, document)
+            registerOpenDialog(entry, document)
             if (this.#settled) return this
             container.appendChild(this.#overlay)
         } catch (error) {
             if (!this.#settled) {
-                unregisterOpenDialog(this, document)
+                unregisterOpenDialog(entry, document)
                 this.#previousFocus = null
                 this.#state = 'idle'
             }
@@ -547,10 +576,21 @@ export class CropperDialog {
         }
 
         queueMicrotask(() => {
-            if (this.#state !== 'open' || topDialog(document) !== this) return
+            if (this.#state !== 'open' || topDialog(document) !== entry) return
             this.#dialog.focus({ preventScroll: true })
         })
         return this
+    }
+
+    #createStackEntry() {
+        const owner = this
+        return Object.freeze({
+            element: this.#overlay,
+            panel: this.#dialog,
+            cancel: () => owner.cancel(),
+            get previousFocus() { return owner.#previousFocus },
+            set previousFocus(element) { owner.#previousFocus = element },
+        })
     }
 
     #ensureUniqueIds(container) {
@@ -717,60 +757,73 @@ export class CropperDialog {
         this.#previousFocus = null
         // DOM adoption can change the overlay's document after registration.
         const document = this.#ownerDocument
-        const openDialogs = dialogStates.get(document)?.dialogs ?? []
-        const wasTop = unregisterOpenDialog(this, document)
-        const nextDialog = topDialog(document)
-        // A surviving dialog can have been opened from a control inside this
-        // one. Transfer its restoration target before removing that control.
-        for (const dialog of openDialogs) {
-            if (containsFocus(this.#overlay, dialog.#previousFocus)) {
-                dialog.#previousFocus = previousFocus
+        const state = dialogState(document)
+        // Keep the shared retirement map available while custom cleanup may
+        // synchronously open a successor, even if this was the last entry.
+        if (state) state.retiring++
+        try {
+            const openDialogs = state?.dialogs ?? []
+            const wasTop = unregisterOpenDialog(this.#stackEntry, document)
+            const nextDialog = topDialog(document)
+            // A surviving dialog can have been opened from a control inside this
+            // one. Transfer its restoration target before removing that control.
+            for (const dialog of openDialogs) {
+                if (containsFocus(this.#overlay, dialog.previousFocus)) {
+                    dialog.previousFocus = previousFocus
+                }
+            }
+            this.#state = finalState
+
+            if (this.#signal && this.#abortHandler) {
+                this.#signal.removeEventListener('abort', this.#abortHandler)
+            }
+            this.#signal = null
+            this.#abortHandler = null
+            this.#listenerController.abort()
+
+            // A custom shape/interaction cleanup can open a successor while the
+            // focused control still belongs to this retiring overlay. Resolve its
+            // opener at open(), before removal also detaches the control itself.
+            retiringFocus.set(this.#overlay, previousFocus)
+            state?.retiringFocus.set(this.#overlay, previousFocus)
+            try {
+                this.#cropper?.destroy()
+                this.#cropper = null
+                this.#source = null
+                this.#options = {}
+                this.#toolbar?.destroy()
+                this.#toolbar = null
+                this.#overlay.remove()
+            } finally {
+                retiringFocus.delete(this.#overlay)
+                state?.retiringFocus.delete(this.#overlay)
+            }
+
+            const nextDialogFocus = nextDialog?.panel
+            if (wasTop) {
+                queueMicrotask(() => {
+                    if (topDialog(document) !== nextDialog) return
+                    // Resume the exact control that invoked this dialog whenever
+                    // it is still within the surviving modal (or the final host).
+                    if (previousFocus?.isConnected
+                        && (!nextDialogFocus || containsFocus(nextDialogFocus, previousFocus))) {
+                        previousFocus.focus({ preventScroll: true })
+                        if (activeElementFor(previousFocus) === previousFocus) return
+                    }
+                    // Failed focus on a disabled or removed control must not
+                    // leave the keyboard outside the still-open modal.
+                    if (nextDialogFocus?.isConnected && topDialog(document) === nextDialog) {
+                        nextDialogFocus.focus({ preventScroll: true })
+                    }
+                })
+            }
+
+            this.#resolve(result)
+        } finally {
+            if (state) {
+                state.retiring--
+                releaseDialogState(document, state)
             }
         }
-        this.#state = finalState
-
-        if (this.#signal && this.#abortHandler) {
-            this.#signal.removeEventListener('abort', this.#abortHandler)
-        }
-        this.#signal = null
-        this.#abortHandler = null
-        this.#listenerController.abort()
-
-        // A custom shape/interaction cleanup can open a successor while the
-        // focused control still belongs to this retiring overlay. Resolve its
-        // opener at open(), before removal also detaches the control itself.
-        retiringFocus.set(this.#overlay, previousFocus)
-        try {
-            this.#cropper?.destroy()
-            this.#cropper = null
-            this.#source = null
-            this.#options = {}
-            this.#toolbar?.destroy()
-            this.#toolbar = null
-            this.#overlay.remove()
-        } finally {
-            retiringFocus.delete(this.#overlay)
-        }
-
-        const nextDialogFocus = nextDialog?.#dialog
-        if (wasTop) {
-            queueMicrotask(() => {
-                if (topDialog(document) !== nextDialog) return
-                // Resume the exact control that invoked this dialog whenever
-                // it is still within the surviving modal (or the final host).
-                if (previousFocus?.isConnected
-                    && (!nextDialogFocus || containsFocus(nextDialogFocus, previousFocus))) {
-                    previousFocus.focus({ preventScroll: true })
-                    if (activeElementFor(previousFocus) === previousFocus) return
-                }
-                // Failed focus on a disabled or removed control must not
-                // leave the keyboard outside the still-open modal.
-                if (nextDialogFocus?.isConnected && topDialog(document) === nextDialog) {
-                    nextDialogFocus.focus({ preventScroll: true })
-                }
-            })
-        }
-
-        this.#resolve(result)
     }
 }

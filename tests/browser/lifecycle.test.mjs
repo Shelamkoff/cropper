@@ -4697,3 +4697,128 @@ for (const scope of ['main', 'open', 'closed']) {
         } finally { await cdp.detach() }
     })
 }
+
+
+for (const scope of ['main', 'open', 'closed', 'iframe']) {
+    for (const reverse of [false, true]) {
+        testInBrowser(`independent dialog copies share topmost modal ownership (${scope}, reverse=${reverse})`, async page => {
+            await page.setViewportSize({ width: 900, height: 650 })
+            for (const scenario of ['normal', 'lower-close', 'retiring-successor', 'cancel-open']) {
+                await page.evaluate(async ({ scope, reverse, scenario }) => {
+                    const [source, distribution, css] = await Promise.all([
+                        import('/src/index.js'), import('/dist/src/index.js'), fetch('/styles/cropper.css').then(response => response.text()),
+                    ])
+                    document.querySelector('#result').style.display = 'none'
+                    const frame = scope === 'iframe' ? document.body.appendChild(document.createElement('iframe')) : null
+                    if (frame) frame.style.cssText = 'width:800px;height:610px;border:0'
+                    const doc = frame?.contentDocument ?? document
+                    const wrapper = doc.body.appendChild(doc.createElement('main'))
+                    const tree = ['open', 'closed'].includes(scope) ? wrapper.attachShadow({ mode: scope }) : wrapper
+                    const style = tree.appendChild(doc.createElement('style')); style.textContent = css
+                    const host = tree.appendChild(doc.createElement('div')), opener = host.appendChild(doc.createElement('button'))
+                    opener.textContent = 'Open cropper'; opener.focus()
+                    const originalSymbols = Object.getOwnPropertySymbols(doc)
+                    const add = doc.addEventListener, remove = doc.removeEventListener
+                    const listeners = new Set()
+                    let added = 0, removed = 0, peak = 0
+                    doc.addEventListener = function (name, handler, ...options) {
+                        if (name === 'keydown') { added++; listeners.add(handler); peak = Math.max(peak, listeners.size) }
+                        return add.call(this, name, handler, ...options)
+                    }
+                    doc.removeEventListener = function (name, handler, ...options) {
+                        if (name === 'keydown') { removed++; listeners.delete(handler) }
+                        return remove.call(this, name, handler, ...options)
+                    }
+                    const [a, b] = reverse ? [distribution, source] : [source, distribution]
+                    const canvas = doc.createElement('canvas'); canvas.width = canvas.height = 100
+                    const image = canvas.toDataURL(), options = { ownerDocument: doc, toolbar: false, viewportSize: 130 }
+                    let lower, upper
+                    const makeUpper = () => new b.CropperDialog(image, { ...options, title: 'Upper' })
+                    const shape = new a.FreeShape()
+                    const customShape = {
+                        renderMask(size, owner) { return shape.renderMask(size, owner) },
+                        getClipRegion(size) { return shape.getClipRegion(size) },
+                        update(size) { shape.update(size) },
+                        destroy() {
+                            shape.destroy()
+                            if (scenario === 'retiring-successor' && !upper) upper = makeUpper().open(host)
+                        },
+                    }
+                    lower = new a.CropperDialog(image, { ...options, title: 'Lower', shapeStrategy: customShape }).open(host)
+                    window.mixedStackFixture = { doc, frame, tree, wrapper, host, opener, lower, get upper() { return upper },
+                        readyLower: () => !lower.element.querySelector('.oe-cropper-btn--confirm').disabled,
+                        invoke() {
+                            const lowerControl = lower.element.querySelector('.oe-cropper-btn--cancel'); lowerControl.focus()
+                            if (scenario === 'retiring-successor') { lower.cancel(); return }
+                            upper = makeUpper()
+                            if (scenario === 'cancel-open') {
+                                const append = host.appendChild
+                                host.appendChild = function (node) { upper.cancel(); return append.call(this, node) }
+                                try { upper.open(host) } finally { host.appendChild = append }
+                            } else upper.open(host)
+                        },
+                        read() {
+                            const active = tree.getRootNode().activeElement
+                            return { lower: lower.state, upper: upper?.state, active: active === opener ? 'opener'
+                                : active === lower.element.querySelector('.oe-cropper-btn--cancel') ? 'lower-control'
+                                    : lower.element.contains(active) ? 'lower' : upper?.element.contains(active) ? 'upper' : null,
+                                listeners: listeners.size, peak, added, removed, symbolsRestored: originalSymbols.length === Object.getOwnPropertySymbols(doc).length
+                                    && originalSymbols.every(symbol => Object.getOwnPropertySymbols(doc).includes(symbol)) }
+                        },
+                        cleanup() { upper?.destroy(); lower.destroy(); doc.addEventListener = add; doc.removeEventListener = remove; wrapper.remove(); frame?.remove() },
+                    }
+                }, { scope, reverse, scenario })
+                try {
+                    await page.waitForFunction(() => mixedStackFixture.readyLower())
+                    await page.evaluate(() => mixedStackFixture.invoke())
+                    const read = () => page.evaluate(() => mixedStackFixture.read())
+                    if (scenario === 'retiring-successor') {
+                        assert.equal((await read()).lower, 'closed')
+                        assert.equal((await read()).upper, 'open')
+                        assert.equal((await read()).active, 'upper')
+                    } else if (scenario === 'cancel-open') {
+                        assert.equal((await read()).upper, 'closed')
+                        assert.equal((await read()).lower, 'open')
+                        assert.equal((await read()).active, 'lower-control')
+                    } else {
+                        const before = await read()
+                        assert.equal(before.active, 'upper')
+                        assert.equal(before.listeners, 1)
+                        if (scenario === 'lower-close') {
+                            await page.evaluate(() => mixedStackFixture.lower.destroy())
+                            assert.equal((await read()).active, 'upper')
+                        } else {
+                            await page.evaluate(() => {
+                                const button = mixedStackFixture.upper.element.querySelector('.oe-cropper-btn--cancel')
+                                button.focus(); button.addEventListener('keydown', event => { if (event.key === 'Escape') event.preventDefault() }, { once: true })
+                            })
+                            await page.keyboard.press('Escape')
+                            assert.equal((await read()).upper, 'open')
+                            await page.keyboard.press('Tab')
+                            assert.equal((await read()).active, 'upper')
+                            await page.keyboard.press('Shift+Tab')
+                            assert.equal((await read()).active, 'upper')
+                        }
+                    }
+                    await page.keyboard.press('Escape')
+                    if (scenario === 'normal') {
+                        const after = await read()
+                        assert.equal(after.upper, 'closed')
+                        assert.equal(after.lower, 'open')
+                        assert.equal(after.active, 'lower-control')
+                        assert.equal(after.listeners, 1)
+                        await page.keyboard.press('Escape')
+                    }
+                    const end = await read()
+                    assert.equal(end.upper, 'closed')
+                    assert.equal(end.lower, scenario === 'lower-close' ? 'destroyed' : 'closed')
+                    assert.equal(end.active, 'opener')
+                    assert.equal(end.listeners, 0)
+                    assert.equal(end.peak, 1)
+                    assert.equal(end.added, end.removed)
+                    assert.equal(end.symbolsRestored, true)
+                } finally { await page.evaluate(() => mixedStackFixture.cleanup()) }
+            }
+        })
+    }
+}
