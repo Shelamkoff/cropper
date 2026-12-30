@@ -4065,3 +4065,75 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
         }, { hasTouch: true })
     }
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+    testInBrowser(`preview and export remain pixel-consistent under generic host image max sizes (${entry})`, async page => {
+        if (entry.startsWith('/dist/')) await page.evaluate(() => new Promise((resolve, reject) => {
+            const link = document.querySelector('link[rel="stylesheet"]')
+            link.addEventListener('load', resolve, { once: true }); link.addEventListener('error', reject, { once: true })
+            link.href = '/dist/styles/cropper.css'
+        }))
+        const samplePoints = [[40, 20], [80, 80], [120, 145], [160, 180]]
+        const colors = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255]]
+        for (const [width, height] of [[100, 100], [100, 160], [160, 100]]) {
+            for (const hostStyle of ['none', 'physical', 'logical']) {
+                const geometry = await page.evaluate(async ({ entry, width, height, hostStyle }) => {
+                    const { Cropper } = await import(entry)
+                    const style = document.head.appendChild(document.createElement('style'))
+                    style.textContent = hostStyle === 'physical' ? 'img{max-width:100%;max-height:100%;height:auto}'
+                        : hostStyle === 'logical' ? 'img{max-inline-size:100%;max-block-size:100%;height:auto}' : ''
+                    const source = document.createElement('canvas'); source.width = width; source.height = height
+                    const ctx = source.getContext('2d')
+                    for (const [index, color] of ['#f00', '#0f0', '#00f', '#ff0'].entries()) {
+                        ctx.fillStyle = color; ctx.fillRect(0, index * height / 4, width, height / 4)
+                    }
+                    const host = document.body.appendChild(document.createElement('main')); host.style.width = '200px'
+                    const outside = document.body.appendChild(document.createElement('div')); outside.style.cssText = 'width:100px;height:80px'
+                    const externalImage = outside.appendChild(document.createElement('img'))
+                    externalImage.style.cssText = 'width:200px;height:200px'; externalImage.src = source.toDataURL()
+                    await externalImage.decode()
+                    const cropper = new Cropper({ source: source.toDataURL(), container: host, viewportSize: 200,
+                        interactions: [], shape: { type: 'free' }, output: { width: 200, height: 200, format: 'image/png' } })
+                    await new Promise((resolve, reject) => {
+                        cropper.once('ready', resolve); cropper.once('error', ({ error }) => reject(error))
+                    })
+                    cropper.setTransform({ x: 0, y: 0, scale: 2 })
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+                    const image = cropper.element.querySelector('img')
+                    const rect = image.getBoundingClientRect()
+                    const external = externalImage.getBoundingClientRect()
+                    window.previewSizeFixture = { cropper, host, outside, style }
+                    return { width: rect.width, height: rect.height, external: [external.width, external.height],
+                        transform: cropper.getTransform() }
+                }, { entry, width, height, hostStyle })
+                try {
+                    const fit = Math.min(200 / width, 200 / height) * 2
+                    const label = JSON.stringify({ width, height, hostStyle })
+                    const screenshot = await page.getByRole('group', { name: 'Image crop area' }).screenshot()
+                    const samples = await page.evaluate(async ({ screenshot, samplePoints }) => {
+                        const crop = await window.previewSizeFixture.cropper.crop()
+                        const blobs = [crop, new Blob([Uint8Array.from(atob(screenshot), value => value.charCodeAt(0))], { type: 'image/png' })]
+                        return Promise.all(blobs.map(async blob => {
+                            const bitmap = await createImageBitmap(blob)
+                            const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height
+                            const ctx = canvas.getContext('2d'); ctx.drawImage(bitmap, 0, 0); bitmap.close()
+                            return { width: canvas.width, height: canvas.height,
+                                pixels: samplePoints.map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]) }
+                        }))
+                    }, { screenshot: screenshot.toString('base64'), samplePoints })
+                    const pixels = samplePoints.map(([, y]) => colors[Math.floor(((y + .5) / fit) / (height / 4))])
+                    assert.deepEqual(samples[0], { width: 200, height: 200, pixels }, label + ' exported crop')
+                    assert.deepEqual(samples[1], samples[0], label + ' visible preview pixels')
+                    assert.deepEqual([geometry.width, geometry.height], [width * fit, height * fit], label + ' preview geometry')
+                    assert.deepEqual(geometry.transform, { x: 0, y: 0, scale: 2, rotation: 0 })
+                    assert.deepEqual(geometry.external, hostStyle === 'none' ? [200, 200] : [100, 80], 'generic host style remains on other images')
+                } finally {
+                    await page.evaluate(() => {
+                        const { cropper, host, outside, style } = window.previewSizeFixture
+                        cropper.destroy(); host.remove(); outside.remove(); style.remove()
+                    })
+                }
+            }
+        }
+    })
+}

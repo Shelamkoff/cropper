@@ -89,6 +89,8 @@ Calling `crop()` before `ready` rejects with `Image not loaded`.
 
 A connected, measurable viewport reconciles its resolved CSS content box before `ready` or a synchronous `mount()` returns. Hidden, detached, or unresolved layouts retain the configured geometry until the native resize observer can measure them; subsequent layout changes and native subpixel refinements remain observer-driven.
 
+The owned image preview is not clamped by generic host image max-width or max-height rules. Its rendered width and height follow the crop transform, so the preview matches the encoded crop.
+
 ## Configuration
 
 | Option | Type | Default | Purpose |
