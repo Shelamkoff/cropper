@@ -72,7 +72,9 @@ export class KeyboardHandler {
         // shadow root whose host is the retargeted event target.
         for (const node of e.composedPath()) {
             if (node === ctx.viewportElement) break
-            if (node.matches?.('input, textarea, select, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], [role="spinbutton"]')) return
+            if (node.matches?.('input, textarea, select, audio[controls], video[controls], [contenteditable]:not([contenteditable="false" i])')) return
+            const roles = node.getAttribute?.('role')
+            if (roles && /(?:^|\s)(?:textbox|searchbox|combobox|listbox|slider|spinbutton|tab|tablist|radio|radiogroup)(?:\s|$)/i.test(roles)) return
             if (scrollAxis && ownsArrowScroll(node, scrollAxis)) return
         }
 

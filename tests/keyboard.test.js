@@ -77,6 +77,11 @@ test('embedded controls keep their own text and navigation keys, including in sh
     const viewportElement = window.document.querySelector('main')
     const shadow = viewportElement.querySelector('#host').attachShadow({ mode: 'open' })
     shadow.innerHTML = '<textarea></textarea>'
+    for (const role of ['combobox', 'searchbox', 'listbox', 'slider textbox', 'tab', 'tablist', 'radio', 'radiogroup']) {
+        const control = window.document.createElement('div')
+        control.setAttribute('role', role)
+        shadow.append(control)
+    }
     const keyboard = new KeyboardHandler()
     const updates = []
     keyboard.attach({
@@ -89,9 +94,9 @@ test('embedded controls keep their own text and navigation keys, including in sh
     const press = (target, key) => target.dispatchEvent(new window.KeyboardEvent('keydown', {
         key, bubbles: true, cancelable: true, composed: true,
     }))
-    for (const field of [viewportElement.querySelector('input'), viewportElement.querySelector('span'), shadow.firstChild]) {
-        assert.equal(press(field, 'r'), true)
-        assert.equal(press(field, 'ArrowLeft'), true)
+    for (const field of [viewportElement.querySelector('input'), viewportElement.querySelector('span'), ...shadow.children]) {
+        assert.equal(press(field, 'r'), true, field.outerHTML)
+        assert.equal(press(field, 'ArrowLeft'), true, field.outerHTML)
     }
     assert.deepEqual(updates, [])
     assert.equal(press(viewportElement, 'r'), false)
