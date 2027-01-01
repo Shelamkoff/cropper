@@ -1,4 +1,5 @@
 import { clamp } from '../utils.js'
+import { actionLabel } from '../options.js'
 
 /** @type {import('../types.d.ts').CropperLocale} */
 const DEFAULT_LOCALE = {
@@ -45,7 +46,7 @@ export class Toolbar {
     /** @type {AbortController} */ #listenerController
     /** @type {boolean} */ #destroyed = false
 
-    /** @type {((action: string, value?: number) => void) | null} */
+    /** @type {((this: Toolbar, action: string, value?: number) => void) | null} */
     #onAction = null
 
     /**
@@ -57,11 +58,15 @@ export class Toolbar {
     constructor({ limits, locale, ownerDocument = globalThis.document }) {
         const document = ownerDocument
         this.#listenerController = new document.defaultView.AbortController()
-        if (!limits || !Number.isFinite(limits.minScale) || !Number.isFinite(limits.maxScale)
-            || limits.minScale <= 0 || limits.maxScale < limits.minScale) {
+        const minScale = limits && limits.minScale
+        const maxScale = limits && Number.isFinite(minScale) ? limits.maxScale : undefined
+        if (!limits || !Number.isFinite(minScale) || !Number.isFinite(maxScale)
+            || minScale <= 0 || maxScale < minScale) {
             throw new RangeError('limits must satisfy 0 < minScale <= maxScale')
         }
-        this.#limits = limits
+        const allowRotation = limits.allowRotation
+        // The native range and subsequent scale updates share the same limits.
+        this.#limits = { minScale, maxScale, allowRotation }
         this.#locale = locale ?? {}
 
         this.#el = document.createElement('div')
@@ -81,9 +86,14 @@ export class Toolbar {
         this.#slider = document.createElement('input')
         this.#slider.type = 'range'
         this.#slider.className = 'oe-cropper-toolbar__slider'
-        this.#slider.min = String(limits.minScale)
-        this.#slider.max = String(limits.maxScale)
+        this.#slider.min = String(minScale)
+        this.#slider.max = String(maxScale)
         this.#slider.step = '0.01'
+        // A native range rounds off-grid values, including its maximum. Keep
+        // the ordinary .01 step when both endpoints are reachable; otherwise
+        // allow the full configured interval and native continuous input.
+        this.#slider.value = String(maxScale)
+        if (this.#slider.valueAsNumber !== maxScale) this.#slider.step = 'any'
         this.#slider.value = '1'
         this.#slider.setAttribute('aria-label', `${this.#t('zoomOut')} / ${this.#t('zoomIn')}`)
         this.#slider.addEventListener('input', () => {
@@ -102,7 +112,7 @@ export class Toolbar {
         this.#el.appendChild(zoomGroup)
 
         // Rotate group (only if rotation enabled)
-        if (limits.allowRotation) {
+        if (allowRotation) {
             const rotateGroup = this.#createGroup()
 
             const rotateLeftBtn = this.#createButton(
@@ -137,10 +147,13 @@ export class Toolbar {
     /** The toolbar DOM element. */
     get element() { return this.#el }
 
+    /** The currently installed action callback, or null when unset. */
+    get onAction() { return this.#onAction }
+
     /**
-     * Set the action callback.
+     * Set the action callback. Called with this toolbar as its receiver.
      *
-     * @param {(action: string, value?: number) => void} fn
+     * @param {((this: Toolbar, action: string, value?: number) => void) | null} fn
      */
     set onAction(fn) { this.#onAction = fn }
 
@@ -173,7 +186,7 @@ export class Toolbar {
      * @returns {string}
      */
     #t(key) {
-        return this.#locale[key] ?? DEFAULT_LOCALE[key]
+        return actionLabel(this.#locale[key], DEFAULT_LOCALE[key])
     }
 
     /**

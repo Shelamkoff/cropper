@@ -65,6 +65,65 @@ export function resolveOwnerDocument(explicit, container, source) {
     return doc
 }
 
+/** Capture the decoded borrowed blob image, even after its URL is revoked. */
+async function snapshotBlobImage(element, signal, ownerDocument) {
+    const view = ownerDocument.defaultView
+    const canvas = ownerDocument.createElement('canvas')
+    canvas.width = element.naturalWidth
+    canvas.height = element.naturalHeight
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Canvas 2D context not available')
+    // Capture a synchronous fallback before the caller can reuse the image.
+    context.drawImage(element, 0, 0, canvas.width, canvas.height)
+
+    // Natural dimensions of a responsive image are density-corrected. An
+    // ImageBitmap retains the selected resource's actual decoded pixels.
+    const responsive = element.srcset || element.parentElement?.localName === 'picture'
+    let physicalCanvas
+    if (responsive && typeof view.createImageBitmap === 'function') {
+        let bitmap
+        try { bitmap = await view.createImageBitmap(element) }
+        catch { /* retain the synchronous canvas for unsupported bitmap sources */ }
+        if (bitmap) {
+            try {
+                if (signal?.aborted) throw new view.DOMException('Image loading aborted', 'AbortError')
+                if (bitmap.width !== canvas.width || bitmap.height !== canvas.height) {
+                    const candidate = ownerDocument.createElement('canvas')
+                    candidate.width = bitmap.width
+                    candidate.height = bitmap.height
+                    const candidateContext = candidate.getContext('2d')
+                    if (candidateContext) {
+                        candidateContext.drawImage(bitmap, 0, 0)
+                        physicalCanvas = candidate
+                    }
+                }
+            } catch (error) {
+                if (signal?.aborted) throw error
+                // A native canvas can reject the physical dimensions. Keep
+                // the former density-corrected snapshot in that case.
+            } finally { bitmap.close() }
+        }
+    }
+    const encode = candidate => {
+        if (signal?.aborted) return Promise.reject(new view.DOMException('Image loading aborted', 'AbortError'))
+        return new Promise((resolve, reject) => {
+            candidate.toBlob(blob => {
+                if (blob) resolve(blob)
+                else reject(new Error('Failed to copy decoded image'))
+            })
+        })
+    }
+    if (physicalCanvas) {
+        try { return await encode(physicalCanvas) }
+        catch (error) {
+            if (signal?.aborted) throw error
+            // Preserve the original fallback if full-resolution encoding
+            // is not available in this browser.
+        }
+    }
+    return encode(canvas)
+}
+
 /**
  * Load an image from a File, Blob, URL string, or existing image element.
  *
@@ -108,27 +167,25 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
                 element.removeEventListener('error', onError)
                 signal?.removeEventListener('abort', onAbort)
             }
-            element.addEventListener('load', onLoad)
-            element.addEventListener('error', onError)
-            signal?.addEventListener('abort', onAbort, { once: true })
+            try {
+                element.addEventListener('load', onLoad)
+                if (!settled) element.addEventListener('error', onError)
+                if (!settled) signal?.addEventListener('abort', onAbort, { once: true })
+            } catch (error) {
+                settled = true
+                reject(error)
+            }
+            // Registration can partially succeed before throwing or dispatching.
+            if (settled) unbind()
+            else if (signal?.aborted) onAbort()
         })
     }
 
     // Decoded pixels can outlive a blob URL. Capture them before the caller
     // can reuse the element, then let the ordinary Blob path own its URL.
     if (element && (element.currentSrc || element.src).startsWith('blob:')) {
-        return new Promise((resolve, reject) => {
-            const canvas = ownerDocument.createElement('canvas')
-            canvas.width = element.naturalWidth
-            canvas.height = element.naturalHeight
-            const context = canvas.getContext('2d')
-            if (!context) throw new Error('Canvas 2D context not available')
-            context.drawImage(element, 0, 0, canvas.width, canvas.height)
-            canvas.toBlob(blob => {
-                if (blob) resolve(blob)
-                else reject(new Error('Failed to copy decoded image'))
-            })
-        }).then(blob => loadImage(blob, signal, ownerDocument))
+        return snapshotBlobImage(element, signal, ownerDocument)
+            .then(blob => loadImage(blob, signal, ownerDocument))
     }
 
     return new Promise((resolve, reject) => {
@@ -175,13 +232,14 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
             unbind()
             resolve({ image: img, cleanup })
         }
-        img.onerror = () => {
+        const fail = error => {
             if (settled) return
             settled = true
+            reject(error)
             unbind()
             cleanup()
-            reject(new Error('Failed to load image'))
         }
+        img.onerror = () => fail(new Error('Failed to load image'))
 
         if (element) {
             if (element.crossOrigin !== null) img.crossOrigin = element.crossOrigin
@@ -189,10 +247,16 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
         } else if (!ownsUrl && !url.startsWith('data:')) {
             img.crossOrigin = 'anonymous'
         }
-        signal?.addEventListener('abort', onAbort, { once: true })
+        try { signal?.addEventListener('abort', onAbort, { once: true }) }
+        catch (error) { fail(error); return }
+        if (signal?.aborted) return onAbort()
+        if (settled) return
         const start = () => {
             if (settled) return
-            img.src = url
+            try { img.src = url } catch (error) {
+                fail(error)
+                return
+            }
             // Cached data/blob URLs may become complete synchronously without a
             // later load task under virtual-time/headless scheduling.
             if (img.complete) {
@@ -204,8 +268,10 @@ export function loadImage(source, signal, ownerDocument = resolveOwnerDocument(u
         }
         // A host may close several dialogs in one turn. Start local decoding
         // only after those cancellations have released their URLs.
-        if (ownsUrl) pendingStart = view.setTimeout(start, 0)
-        else start()
+        if (ownsUrl) {
+            try { pendingStart = view.setTimeout(start, 0) }
+            catch (error) { fail(error) }
+        } else start()
     })
 }
 

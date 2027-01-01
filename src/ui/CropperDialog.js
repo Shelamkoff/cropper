@@ -1,4 +1,5 @@
-import { Cropper } from '../Cropper.js'
+import { Cropper, getViewportCenter } from '../Cropper.js'
+import { actionLabel, readOptions } from '../options.js'
 import { Toolbar } from './Toolbar.js'
 import { isHTMLElement, resolveOwnerDocument } from '../utils.js'
 import { zoomAt } from '../TransformState.js'
@@ -6,10 +7,101 @@ import { zoomAt } from '../TransformState.js'
 /** @type {import('../types.d.ts').TransformLimits} */
 const DEFAULT_LIMITS = { minScale: 0.2, maxScale: 10, allowRotation: false }
 
-/** @type {WeakMap<Document, { dialogs: CropperDialog[], handler: (event: KeyboardEvent) => void }>} */
-const dialogStates = new WeakMap()
+// Compatible independently evaluated modules cooperate only while their
+// owner document has open dialogs or is retiring one. The protocol is
+// versioned; entries expose closure capabilities rather than private brands.
+const dialogStackKey = Symbol.for('@shelamkoff/cropper/dialog-stack/v1')
+const fallbackDialogStates = new WeakMap()
+
+function dialogState(document, create = false) {
+    const fallback = fallbackDialogStates.get(document)
+    if (fallback) return fallback
+    const descriptor = Object.getOwnPropertyDescriptor(document, dialogStackKey)
+    const shared = descriptor?.value
+    if (shared?.version === 1) return shared
+    if (!create) return undefined
+
+    const state = { version: 1, dialogs: [], handler: null, retiring: 0, retiringFocus: new WeakMap() }
+    // Preserve same-module behavior in partial/non-extensible documents
+    // without replacing a host-owned property or a different protocol.
+    if (!descriptor) {
+        try {
+            Object.defineProperty(document, dialogStackKey, { value: state, configurable: true })
+            return state
+        } catch { /* use the local fallback */ }
+    }
+    fallbackDialogStates.set(document, state)
+    return state
+}
+
+function releaseDialogState(document, state) {
+    if (state.dialogs.length || state.handler || state.retiring) return
+    if (fallbackDialogStates.get(document) === state) fallbackDialogStates.delete(document)
+    if (Object.getOwnPropertyDescriptor(document, dialogStackKey)?.value === state) {
+        try { delete document[dialogStackKey] } catch { /* host changed the property */ }
+    }
+}
+
+/** Local retirement also preserves same-module focus across DOM adoption. */
+const retiringFocus = new WeakMap()
+
+/** Preserve the host opener when a custom cleanup opens a successor modal. */
+function restorationTarget(element, document) {
+    const shared = dialogState(document)?.retiringFocus
+    let target = element
+    const visited = new Set()
+    for (let node = target; node;) {
+        const retirement = retiringFocus.has(node) ? retiringFocus : shared?.has(node) ? shared : null
+        if (retirement) {
+            // A host can have moved the previous opener into a closing dialog.
+            if (visited.has(node)) return null
+            visited.add(node)
+            target = retirement.get(node)
+            node = target
+        } else {
+            node = node.parentNode ?? node.host
+        }
+    }
+    return target
+}
 
 let nextDialogId = 0
+let dialogNamespace
+
+/** Separate copies can open in disconnected hosts before their trees meet. */
+function createDialogId() {
+    if (dialogNamespace === undefined) {
+        const words = new Uint32Array(4)
+        try {
+            if (!globalThis.crypto?.getRandomValues) throw new Error('random source unavailable')
+            globalThis.crypto.getRandomValues(words)
+        } catch {
+            // Partial DOM environments may not have native random values.
+            for (let index = 0; index < words.length; index++) words[index] = Math.random() * 0x100000000
+        }
+        dialogNamespace = Array.from(words, word => word.toString(16).padStart(8, '0')).join('')
+    }
+    return `oe-cropper-dialog-${dialogNamespace}-${++nextDialogId}`
+}
+
+/** Look in the actual destination tree, including a detached element root. */
+function hasIdCollision(document, tree, id, owner) {
+    const found = document.getElementById(id)
+    if (found && found !== owner) return true
+    if (tree === document) return false
+    if (tree.getElementById) {
+        const local = tree.getElementById(id)
+        return !!local && local !== owner
+    }
+    return tree.id === id && tree !== owner
+        || Array.from(tree.querySelectorAll?.('[id]') ?? []).some(element => element.id === id && element !== owner)
+}
+
+/** @param {Document} document */
+function topDialog(document) {
+    const dialogs = dialogState(document)?.dialogs
+    return dialogs?.[dialogs.length - 1]
+}
 
 /** Resolve focus in the same tree as the controls, including shadow roots. */
 function activeElementFor(element) {
@@ -17,11 +109,92 @@ function activeElementFor(element) {
     return root.activeElement ?? element.ownerDocument.activeElement
 }
 
+/** Include controls hosted inside an open shadow tree of the owning dialog. */
+function containsFocus(container, element) {
+    for (let node = element; node; node = node.getRootNode().host) {
+        if (container.contains(node)) return true
+    }
+    return false
+}
+
+/**
+ * The modal manually traverses positive tab stops. Native named radios in the
+ * same form are one sequential stop, not one stop per input. Ordinary-only
+ * groups retain native Tab traversal. The candidates share the dialog's tree.
+ * @param {HTMLElement[]} ordered
+ * @param {Element | null} active
+ */
+function skippedRadioStops(ordered, active, includeOrdinary = false, backward = false) {
+    const forms = new Map()
+    for (const element of ordered) {
+        if (!element.matches('input[type="radio"]')) continue
+        const radio = /** @type {HTMLInputElement} */ (element)
+        if (!radio.name) continue
+        let names = forms.get(radio.form)
+        if (!names) forms.set(radio.form, names = new Map())
+        let group = names.get(radio.name)
+        if (!group) names.set(radio.name, group = [])
+        group.push(radio)
+    }
+    const skipped = new Set()
+    for (const names of forms.values()) {
+        for (const group of names.values()) {
+            if (!includeOrdinary && !group.some(control => control.tabIndex > 0)) continue
+            // Prefer the currently checked eligible member. Without one,
+            // retain a focused member or the first in sequential order.
+            const stop = group.find(control => control.checked)
+                ?? (group.includes(active) ? active : backward ? group[group.length - 1] : group[0])
+            for (const control of group) if (control !== stop) skipped.add(control)
+        }
+    }
+    return skipped
+}
+
+const SHADOW_TAB_CANDIDATE = 'button, input, select, textarea, a[href], area[href], summary, iframe, audio[controls], video[controls], [contenteditable], [tabindex]'
+
+/**
+ * Identify entry/exit boundaries of a managed positive open Shadow DOM scope.
+ * The browser still handles Tab between its internal stops. Nested open scopes
+ * and assigned slots occupy their own place in the containing native sequence.
+ */
+function shadowBoundaryStops(elements, eligible, implicit, active, backward) {
+    const entries = []
+    const visit = element => {
+        if (element.closest('[hidden], [inert]')) return
+        const shadow = element.shadowRoot
+        const slot = element.localName === 'slot'
+        if (shadow || slot) {
+            if (element.hasAttribute('tabindex') && element.tabIndex < 0) return
+            const assigned = slot ? element.assignedElements?.({ flatten: true }) : null
+            const children = shadow?.children ?? (assigned?.length ? assigned : element.children)
+            const nested = shadowBoundaryStops(children, eligible, implicit, active, backward)
+            const self = eligible(element) && !shadow?.delegatesFocus ? [element] : []
+            if (self.length || nested.length) entries.push({ index: Math.max(0, element.tabIndex), stops: [...self, ...nested] })
+            return
+        }
+        const previousCount = entries.length
+        if (element.matches(SHADOW_TAB_CANDIDATE) && eligible(element)) {
+            entries.push({ index: Math.max(0, element.tabIndex), stops: [element], control: element })
+        }
+        for (const child of element.children) visit(child)
+        // Some browsers make a scroll region with no sequentially focusable
+        // descendants a native stop even though tabIndex still reports -1.
+        if (entries.length === previousCount && implicit(element)) entries.push({ index: 0, stops: [element] })
+    }
+    for (const element of elements) visit(element)
+    const order = entry => entry.index > 0 ? entry.index : Infinity
+    entries.sort((a, b) => order(a) - order(b))
+    const controls = entries.flatMap(entry => entry.control ? [entry.control] : [])
+    const skipped = skippedRadioStops(controls, active, true, backward)
+    return entries.flatMap(entry => skipped.has(entry.control) ? [] : entry.stops)
+}
+
 /** @param {KeyboardEvent} event */
 function handleDocumentKeydown(event, openDialogs) {
     const dialog = openDialogs[openDialogs.length - 1]
     if (!dialog || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
+        event.preventDefault()
         dialog.cancel()
         return
     }
@@ -29,8 +202,51 @@ function handleDocumentKeydown(event, openDialogs) {
 
     const root = dialog.element.querySelector('.oe-cropper-dialog')
     if (!root) return
-    const focusable = [...root.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])')]
-        .filter(element => !/** @type {HTMLElement} */ (element).hidden)
+    const view = root.ownerDocument.defaultView
+    const hasLayout = root.getClientRects().length > 0
+    const visibleControl = element => {
+        if (element.matches(':disabled') || element.closest('[hidden], [inert]')) return false
+        const style = view?.getComputedStyle(element)
+        return !(hasLayout && element.getClientRects().length === 0) && style?.display !== 'none'
+            && !['hidden', 'collapse'].includes(style?.visibility)
+    }
+    const eligible = element => element.tabIndex >= 0 && visibleControl(element)
+    // Native editing hosts without an explicit tabindex are sequential stops
+    // even though their tabIndex getter can be -1. Nested editable regions are not.
+    const shadowEligible = element => eligible(element) || !element.hasAttribute('tabindex')
+        && element.isContentEditable && !element.parentElement?.isContentEditable && visibleControl(element)
+    const allCandidates = [...root.querySelectorAll('button, input, [tabindex]')].filter(eligible)
+    // Slotted light descendants of a positive shadow host belong to its own
+    // native scope, not an additional top-level positive/ordinary stop.
+    const shadowHosts = allCandidates.filter(element => element.tabIndex > 0 && element.shadowRoot)
+    const candidates = allCandidates.filter(element => !shadowHosts.some(host => host !== element && host.contains(element)))
+    const positiveCandidates = candidates.filter(element => element.tabIndex > 0).sort((a, b) => a.tabIndex - b.tabIndex)
+    const ordinaryCandidates = candidates.filter(element => element.tabIndex === 0)
+    const active = activeElementFor(root)
+    const deepestFocus = () => {
+        let element = activeElementFor(root)
+        while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
+        return element
+    }
+    const deepActive = deepestFocus()
+    const implicitStops = new Set()
+    const implicitScrollable = element => {
+        if (element.hasAttribute('tabindex') || element.tabIndex >= 0 || element.isContentEditable) return false
+        const horizontal = element.scrollWidth > element.clientWidth
+        const vertical = element.scrollHeight > element.clientHeight
+        if (!horizontal && !vertical || !visibleControl(element)) return false
+        const style = view?.getComputedStyle(element)
+        const scrollable = overflow => overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay'
+        if (!(horizontal && scrollable(style?.overflowX) || vertical && scrollable(style?.overflowY))) return false
+        implicitStops.add(element)
+        return true
+    }
+    const scopeStops = host => host?.shadowRoot
+        ? shadowBoundaryStops(host.shadowRoot.children, shadowEligible, implicitScrollable, deepActive, event.shiftKey) : []
+    const skipped = skippedRadioStops([...positiveCandidates, ...ordinaryCandidates], active)
+    const positive = positiveCandidates.filter(element => !skipped.has(element))
+    const ordinary = ordinaryCandidates.filter(element => !skipped.has(element))
+    const focusable = [...positive, ...ordinary]
     if (focusable.length === 0) {
         event.preventDefault()
         /** @type {HTMLElement} */ (root).focus({ preventScroll: true })
@@ -39,49 +255,135 @@ function handleDocumentKeydown(event, openDialogs) {
 
     const first = /** @type {HTMLElement} */ (focusable[0])
     const last = /** @type {HTMLElement} */ (focusable[focusable.length - 1])
-    const active = activeElementFor(root)
+    // In a constrained, scrollable dialog, wrapping focus must also reveal
+    // the destination. Ordinary dialogs retain their no-scroll behavior.
+    const focusControl = control => {
+        const style = root.ownerDocument.defaultView?.getComputedStyle(root)
+        const scrollable = (root.scrollHeight > root.clientHeight && ['auto', 'scroll'].includes(style?.overflowY))
+            || (root.scrollWidth > root.clientWidth && ['auto', 'scroll'].includes(style?.overflowX))
+        const optional = implicitStops.has(control)
+        const before = optional ? deepestFocus() : null
+        control.focus({ preventScroll: !scrollable })
+        if (!optional) return true
+        // Implicit native scroll stops are a browser capability, not a
+        // tabindex we assign. If focus fails, continue to the next boundary.
+        // Respect deliberate focus redirection by a host callback as well.
+        const after = deepestFocus()
+        return after === control || after !== before
+    }
+    const focusBoundary = control => {
+        const visited = new Set()
+        while (control && !visited.has(control)) {
+            visited.add(control)
+            const internalStops = control.tabIndex > 0 ? scopeStops(control) : []
+            // Forward entry visits a nondelegating host itself; reverse entry
+            // visits the last native control. Try optional implicit stops in
+            // sequence without leaving the modal on browsers lacking support.
+            if (!internalStops.length || !event.shiftKey && !control.shadowRoot?.delegatesFocus) {
+                focusControl(control)
+                return
+            }
+            const ordered = event.shiftKey ? [...internalStops].reverse() : internalStops
+            if (ordered.some(focusControl)) return
+            if (!control.shadowRoot?.delegatesFocus) { focusControl(control); return }
+            const index = focusable.indexOf(control)
+            if (index < 0) break
+            control = focusable[(index + (event.shiftKey ? -1 : 1) + focusable.length) % focusable.length]
+        }
+        focusControl(root)
+    }
+    const managedActive = positiveCandidates.includes(active) ? active
+        : positiveCandidates.find(host => host.shadowRoot && host.contains(active))
+    const activePositiveIndex = positiveCandidates.indexOf(managedActive)
+    if (positive.length || activePositiveIndex >= 0) {
+        // Positive tab stops are visited before the ordinary DOM sequence.
+        // Native navigation among them may otherwise enter unrelated host
+        // controls with an interleaved positive tabindex. Keep that segment
+        // explicitly inside the topmost dialog, then let ordinary Tab work.
+        if (active === root || !root.contains(active)) {
+            event.preventDefault()
+            focusBoundary(event.shiftKey ? last : first)
+            return
+        }
+        if (activePositiveIndex >= 0) {
+            const internalStops = scopeStops(managedActive)
+            const innerIndex = internalStops.indexOf(deepActive)
+            if (internalStops.length && managedActive.shadowRoot) {
+                const remaining = event.shiftKey ? internalStops.slice(0, Math.max(0, innerIndex)).reverse()
+                    : deepActive === managedActive ? internalStops : innerIndex >= 0 ? internalStops.slice(innerIndex + 1) : []
+                // A definite internal stop or the nondelegating host guarantees
+                // native traversal stays within this scope. Optional tail stops
+                // alone need a guarded focus attempt at the modal boundary.
+                if (event.shiftKey && innerIndex >= 0 && !managedActive.shadowRoot.delegatesFocus
+                    || remaining.some(control => !implicitStops.has(control))) return
+                if (remaining.length) {
+                    event.preventDefault()
+                    if (remaining.some(focusControl)) return
+                }
+            }
+            event.preventDefault()
+            // A host can programmatically focus a skipped radio. Continue
+            // from its actual position without escaping to a host tab stop.
+            const ordered = event.shiftKey
+                ? positiveCandidates.slice(0, activePositiveIndex).reverse()
+                : positiveCandidates.slice(activePositiveIndex + 1)
+            const target = ordered.find(element => !skipped.has(element))
+                ?? (event.shiftKey ? last : ordinary[0] ?? first)
+            focusBoundary(target)
+            return
+        }
+        if (event.shiftKey && active === ordinary[0]) {
+            event.preventDefault()
+            focusBoundary(positive[positive.length - 1])
+        } else if (!event.shiftKey && active === last) {
+            event.preventDefault()
+            focusBoundary(first)
+        }
+        return
+    }
     if (event.shiftKey && (active === first || active === root || !root.contains(active))) {
         event.preventDefault()
-        last.focus({ preventScroll: true })
+        focusBoundary(last)
     } else if (!event.shiftKey && (active === last || !root.contains(active))) {
         event.preventDefault()
-        first.focus({ preventScroll: true })
+        focusBoundary(first)
     }
 }
 
-/**
- * @param {CropperDialog} dialog
- * @param {Document} document
- */
+/** Register one compatible stack entry in the owner's document. */
 function registerOpenDialog(dialog, document) {
-    let state = dialogStates.get(document)
-    if (!state) {
-        const dialogs = []
-        const handler = event => handleDocumentKeydown(event, dialogs)
-        state = { dialogs, handler }
-        dialogStates.set(document, state)
-        document.addEventListener('keydown', handler)
-    }
+    const state = dialogState(document, true)
     state.dialogs.push(dialog)
+    if (state.handler) return
+
+    // Publish the entry and handler before native registration. A synchronous
+    // abort or successor can retire or replace the handler during the call.
+    const handler = event => handleDocumentKeydown(event, state.dialogs)
+    state.handler = handler
+    try {
+        document.addEventListener('keydown', handler)
+    } finally {
+        if (dialogState(document) !== state || state.handler !== handler) {
+            document.removeEventListener('keydown', handler)
+        }
+    }
 }
 
-/**
- * @param {CropperDialog} dialog
- * @param {Document} document
- * @returns {boolean} whether the dialog was the top-most dialog
- */
+/** Remove one stack entry; return whether it was the topmost dialog. */
 function unregisterOpenDialog(dialog, document) {
-    const state = dialogStates.get(document)
+    const state = dialogState(document)
     if (!state) return false
     const openDialogs = state.dialogs
     const index = openDialogs.lastIndexOf(dialog)
     if (index === -1) return false
     const wasTop = index === openDialogs.length - 1
     openDialogs.splice(index, 1)
-    if (openDialogs.length === 0) {
-        document.removeEventListener('keydown', state.handler)
-        dialogStates.delete(document)
+    if (openDialogs.length === 0 && state.handler) {
+        const handler = state.handler
+        state.handler = null
+        document.removeEventListener('keydown', handler)
     }
+    releaseDialogState(document, state)
     return wasTop
 }
 
@@ -98,6 +400,8 @@ export class CropperDialog {
     /** @type {Document} */ #ownerDocument
     /** @type {HTMLElement} */ #overlay
     /** @type {HTMLElement} */ #dialog
+    /** @type {HTMLElement | null} */ #title = null
+    /** @type {string} */ #generatedId
     /** @type {HTMLElement} */ #cropperContainer
     /** @type {HTMLButtonElement} */ #cancelButton
     /** @type {HTMLButtonElement} */ #confirmButton
@@ -108,6 +412,7 @@ export class CropperDialog {
     /** @type {boolean} */ #settled = false
     /** @type {boolean} */ #confirming = false
     /** @type {HTMLElement | null} */ #previousFocus = null
+    #stackEntry = null
     /** @type {AbortSignal | null} */ #signal = null
     /** @type {(() => void) | null} */ #abortHandler = null
     /** @type {AbortController} */ #listenerController
@@ -120,6 +425,8 @@ export class CropperDialog {
      * @param {import('../types.d.ts').CropperDialogOptions} [opts]
      */
     constructor(source, opts = {}) {
+        // The viewport and output can depend on layout measured just before open().
+        opts = readOptions(opts, ['toolbar', 'confirmText', 'cancelText', 'title', 'signal'], ['limits', 'locale'])
         const document = resolveOwnerDocument(opts.ownerDocument, undefined, source)
         this.#ownerDocument = document
         this.#listenerController = new document.defaultView.AbortController()
@@ -136,7 +443,7 @@ export class CropperDialog {
             throw new TypeError('limits.allowRotation must be a boolean')
         }
         this.#limits = limits
-        const dialogId = `oe-cropper-dialog-${++nextDialogId}`
+        const dialogId = this.#generatedId = createDialogId()
         const titleId = `${dialogId}-title`
 
         this.#overlay = document.createElement('div')
@@ -151,15 +458,17 @@ export class CropperDialog {
         this.#dialog.tabIndex = -1
 
         const titleText = opts.title ?? opts.locale?.title ?? 'Crop image'
-        if (titleText) {
-            const title = document.createElement('div')
+        if (typeof titleText === 'string' ? titleText.trim() !== '' : titleText) {
+            const title = this.#title = document.createElement('div')
             title.id = titleId
             title.className = 'oe-cropper-title'
             title.textContent = titleText
             this.#dialog.setAttribute('aria-labelledby', titleId)
             this.#dialog.appendChild(title)
         } else {
-            this.#dialog.setAttribute('aria-label', opts.locale?.title ?? 'Crop image')
+            const fallbackTitle = opts.locale?.title
+            this.#dialog.setAttribute('aria-label',
+                typeof fallbackTitle === 'string' && fallbackTitle.trim() ? fallbackTitle : 'Crop image')
         }
 
         this.#cropperContainer = document.createElement('div')
@@ -179,7 +488,7 @@ export class CropperDialog {
         this.#cancelButton = document.createElement('button')
         this.#cancelButton.type = 'button'
         this.#cancelButton.className = 'oe-cropper-btn oe-cropper-btn--cancel'
-        this.#cancelButton.textContent = opts.cancelText ?? opts.locale?.cancel ?? 'Cancel'
+        this.#cancelButton.textContent = actionLabel(opts.cancelText, opts.locale?.cancel, 'Cancel')
         this.#cancelButton.addEventListener('click', () => this.cancel(), {
             signal: this.#listenerController.signal,
         })
@@ -187,7 +496,7 @@ export class CropperDialog {
         this.#confirmButton = document.createElement('button')
         this.#confirmButton.type = 'button'
         this.#confirmButton.className = 'oe-cropper-btn oe-cropper-btn--confirm'
-        this.#confirmButton.textContent = opts.confirmText ?? opts.locale?.confirm ?? 'Apply'
+        this.#confirmButton.textContent = actionLabel(opts.confirmText, opts.locale?.confirm, 'Apply')
         this.#confirmButton.disabled = true
         this.#confirmButton.addEventListener('click', () => { void this.#handleConfirm() }, {
             signal: this.#listenerController.signal,
@@ -233,21 +542,32 @@ export class CropperDialog {
         if (!isHTMLElement(container) || container.ownerDocument !== document) {
             throw new TypeError('CropperDialog container must be an HTMLElement in ownerDocument')
         }
+        this.#ensureUniqueIds(container)
         let active = activeElementFor(container)
         while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
-        this.#previousFocus = isHTMLElement(active) ? active : null
+        this.#previousFocus = isHTMLElement(active) ? restorationTarget(active, document) : null
+        const entry = this.#stackEntry ??= this.#createStackEntry()
         // A connection callback can open another dialog or settle this one.
         this.#state = 'open'
-        registerOpenDialog(this, document)
         try {
+            registerOpenDialog(entry, document)
+            if (this.#settled) return this
             container.appendChild(this.#overlay)
         } catch (error) {
-            unregisterOpenDialog(this, document)
-            this.#previousFocus = null
-            this.#state = 'idle'
+            if (!this.#settled) {
+                unregisterOpenDialog(entry, document)
+                this.#previousFocus = null
+                this.#state = 'idle'
+            }
+            // The host may have inserted the overlay before throwing.
+            if (this.#overlay.parentNode === container) this.#overlay.remove()
             throw error
         }
-        if (this.#state !== 'open') return this
+        if (this.#settled) {
+            // Cancellation can run before a host hook finishes the insertion.
+            this.#overlay.remove()
+            return this
+        }
 
         try {
             this.#initializeCropper()
@@ -257,10 +577,49 @@ export class CropperDialog {
         }
 
         queueMicrotask(() => {
-            if (this.#state !== 'open' || dialogStates.get(document)?.dialogs.at(-1) !== this) return
+            if (this.#state !== 'open' || topDialog(document) !== entry) return
             this.#dialog.focus({ preventScroll: true })
         })
         return this
+    }
+
+    #createStackEntry() {
+        const owner = this
+        return Object.freeze({
+            element: this.#overlay,
+            panel: this.#dialog,
+            cancel: () => owner.cancel(),
+            get previousFocus() { return owner.#previousFocus },
+            set previousFocus(element) { owner.#previousFocus = element },
+        })
+    }
+
+    #ensureUniqueIds(container) {
+        const tree = container.getRootNode()
+        const document = this.#ownerDocument
+        const title = this.#title && this.#dialog.contains(this.#title) ? this.#title : null
+        const ownedDialog = this.#dialog.id === this.#generatedId
+        const ownedTitle = title?.id === `${this.#generatedId}-title`
+        const taken = (id, owner) => hasIdCollision(document, tree, id, owner)
+        if (!(ownedDialog && taken(this.#dialog.id, this.#dialog)
+            || ownedTitle && taken(title.id, title))) return
+
+        let next
+        do { next = createDialogId() }
+        while (taken(next, this.#dialog) || ownedTitle && taken(`${next}-title`, title))
+        this.#generatedId = next
+        if (ownedDialog) this.#dialog.id = next
+        if (ownedTitle) {
+            const previous = title.id
+            title.id = `${next}-title`
+            const references = this.#dialog.getAttribute('aria-labelledby')?.trim().split(/\s+/)
+            // Preserve explicit aria-label and independent authored references.
+            // Replace only the token naming this dialog's own visible title.
+            if (references?.includes(previous)) {
+                this.#dialog.setAttribute('aria-labelledby',
+                    references.map(id => id === previous ? title.id : id).join(' '))
+            }
+        }
     }
 
     #initializeCropper() {
@@ -274,15 +633,21 @@ export class CropperDialog {
             toolbar: _toolbar,
             ...cropperOptions
         } = this.#options
-        this.#cropper = new Cropper({
+        const cropper = new Cropper({
             ...cropperOptions,
             source,
             container: this.#cropperContainer,
         })
+        // Deferred configuration can synchronously close the dialog during
+        // construction. Retire the local instance before publishing ownership.
+        if (this.#settled) {
+            cropper.destroy()
+            return
+        }
+        this.#cropper = cropper
         this.#source = null
         this.#options = {}
 
-        const cropper = this.#cropper
         cropper.once('ready', () => {
             if (this.#cropper !== cropper || this.#state !== 'open' || this.#settled) return
             this.#confirmButton.disabled = false
@@ -347,9 +712,7 @@ export class CropperDialog {
         const transform = this.#cropper.getTransform()
         const step = 0.1
         const rotateStep = 15
-        const element = this.#cropper.element
-        const cx = element ? element.offsetWidth / 2 : 0
-        const cy = element ? element.offsetHeight / 2 : 0
+        const { x: cx, y: cy } = getViewportCenter(this.#cropper)
 
         switch (action) {
             case 'zoomIn':
@@ -383,47 +746,73 @@ export class CropperDialog {
         this.#previousFocus = null
         // DOM adoption can change the overlay's document after registration.
         const document = this.#ownerDocument
-        const openDialogs = dialogStates.get(document)?.dialogs ?? []
-        const wasTop = unregisterOpenDialog(this, document)
-        // A surviving dialog can have been opened from a control inside this
-        // one. Transfer its restoration target before removing that control.
-        for (const dialog of openDialogs) {
-            if (this.#overlay.contains(dialog.#previousFocus)) {
-                dialog.#previousFocus = previousFocus
+        const state = dialogState(document)
+        // Keep the shared retirement map available while custom cleanup may
+        // synchronously open a successor, even if this was the last entry.
+        if (state) state.retiring++
+        try {
+            const openDialogs = state?.dialogs ?? []
+            const wasTop = unregisterOpenDialog(this.#stackEntry, document)
+            const nextDialog = topDialog(document)
+            // A surviving dialog can have been opened from a control inside this
+            // one. Transfer its restoration target before removing that control.
+            for (const dialog of openDialogs) {
+                if (containsFocus(this.#overlay, dialog.previousFocus)) {
+                    dialog.previousFocus = previousFocus
+                }
+            }
+            this.#state = finalState
+
+            if (this.#signal && this.#abortHandler) {
+                this.#signal.removeEventListener('abort', this.#abortHandler)
+            }
+            this.#signal = null
+            this.#abortHandler = null
+            this.#listenerController.abort()
+
+            // A custom shape/interaction cleanup can open a successor while the
+            // focused control still belongs to this retiring overlay. Resolve its
+            // opener at open(), before removal also detaches the control itself.
+            retiringFocus.set(this.#overlay, previousFocus)
+            state?.retiringFocus.set(this.#overlay, previousFocus)
+            try {
+                this.#cropper?.destroy()
+                this.#cropper = null
+                this.#source = null
+                this.#options = {}
+                this.#toolbar?.destroy()
+                this.#toolbar = null
+                this.#overlay.remove()
+            } finally {
+                retiringFocus.delete(this.#overlay)
+                state?.retiringFocus.delete(this.#overlay)
+            }
+
+            const nextDialogFocus = nextDialog?.panel
+            if (wasTop) {
+                queueMicrotask(() => {
+                    if (topDialog(document) !== nextDialog) return
+                    // Resume the exact control that invoked this dialog whenever
+                    // it is still within the surviving modal (or the final host).
+                    if (previousFocus?.isConnected
+                        && (!nextDialogFocus || containsFocus(nextDialogFocus, previousFocus))) {
+                        previousFocus.focus({ preventScroll: true })
+                        if (activeElementFor(previousFocus) === previousFocus) return
+                    }
+                    // Failed focus on a disabled or removed control must not
+                    // leave the keyboard outside the still-open modal.
+                    if (nextDialogFocus?.isConnected && topDialog(document) === nextDialog) {
+                        nextDialogFocus.focus({ preventScroll: true })
+                    }
+                })
+            }
+
+            this.#resolve(result)
+        } finally {
+            if (state) {
+                state.retiring--
+                releaseDialogState(document, state)
             }
         }
-        this.#state = finalState
-
-        if (this.#signal && this.#abortHandler) {
-            this.#signal.removeEventListener('abort', this.#abortHandler)
-        }
-        this.#signal = null
-        this.#abortHandler = null
-        this.#listenerController.abort()
-
-        this.#cropper?.destroy()
-        this.#cropper = null
-        this.#source = null
-        this.#options = {}
-        this.#toolbar?.destroy()
-        this.#toolbar = null
-        this.#overlay.remove()
-
-        const nextDialog = openDialogs[openDialogs.length - 1]
-        const nextDialogFocus = nextDialog?.element.querySelector('.oe-cropper-dialog')
-        const focusTarget = isHTMLElement(nextDialogFocus)
-            ? nextDialogFocus
-            : previousFocus?.isConnected
-                ? previousFocus
-                : null
-        if (wasTop && focusTarget) {
-            queueMicrotask(() => {
-                if (focusTarget.isConnected && dialogStates.get(document)?.dialogs.at(-1) === nextDialog) {
-                    focusTarget.focus({ preventScroll: true })
-                }
-            })
-        }
-
-        this.#resolve(result)
     }
 }

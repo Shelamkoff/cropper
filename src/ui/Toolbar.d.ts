@@ -9,7 +9,8 @@ export class Toolbar {
 
     readonly element: HTMLElement
 
-    onAction: ((action: string, value?: number) => void) | null
+    /** Called with the toolbar as the receiver unless the callback is bound. */
+    onAction: ((this: Toolbar, action: string, value?: number) => void) | null
 
     updateScale(scale: number): void
     setDisabled(disabled: boolean): void

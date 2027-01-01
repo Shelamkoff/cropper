@@ -1,4 +1,12 @@
 import { zoomAt } from '../TransformState.js'
+import { viewportCoordinates } from './coordinates.js'
+
+const WHEEL_CONTROL = [
+    'textarea', 'select', 'input[type="number"]', 'input[type="range"]',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[role="textbox"]', '[role="searchbox"]', '[role="spinbutton"]',
+    '[role="slider"]', '[role="combobox"]', '[role="listbox"]', '[role="scrollbar"]',
+].join(', ')
 
 /**
  * Wheel-based zoom interaction — zooms toward the cursor position.
@@ -6,7 +14,7 @@ import { zoomAt } from '../TransformState.js'
  * @implements {import('../types.d.ts').IInteractionHandler}
  */
 export class WheelZoomHandler {
-    /** @type {import('../types.d.ts').InteractionContext | null} */ #ctx = null
+    /** @type {{ ctx: import('../types.d.ts').InteractionContext } | null} */ #attachment = null
     /** @type {number} */ #zoomFactor
     enabled = true
 
@@ -28,30 +36,39 @@ export class WheelZoomHandler {
      */
     attach(ctx) {
         this.detach()
-        this.#ctx = ctx
+        this.#attachment = { ctx }
         ctx.viewportElement.addEventListener('wheel', this.#onWheel, { passive: false })
     }
 
     detach() {
-        if (!this.#ctx) return
-        this.#ctx.viewportElement.removeEventListener('wheel', this.#onWheel)
-        this.#ctx = null
+        if (!this.#attachment) return
+        this.#attachment.ctx.viewportElement.removeEventListener('wheel', this.#onWheel)
+        this.#attachment = null
     }
 
     /** @param {WheelEvent} e */
     #handleWheel(e) {
-        if (!this.enabled || !this.#ctx || e.deltaY === 0) return
+        const attachment = this.#attachment
+        const ctx = attachment?.ctx
+        if (!this.enabled || !ctx || e.defaultPrevented || e.deltaY === 0) return
+        // A custom mask's editable and scroll/adjustment controls own their
+        // native wheel input, including a control inside an open shadow root.
+        for (const node of e.composedPath()) {
+            if (node === ctx.viewportElement) break
+            if (node.matches?.(WHEEL_CONTROL)) return
+        }
+        if (!this.enabled || this.#attachment !== attachment || e.defaultPrevented) return
         e.preventDefault()
 
-        const t = this.#ctx.getTransform()
-        const { limits } = this.#ctx
+        const { x, y, scale, rotation } = ctx.getTransform()
+        if (!this.enabled || this.#attachment !== attachment) return
+        const { limits } = ctx
         const multiplier = e.deltaY > 0 ? (1 - this.#zoomFactor) : (1 + this.#zoomFactor)
 
         // Zoom toward cursor
-        const rect = this.#ctx.viewportElement.getBoundingClientRect()
-        const pivotX = e.clientX - rect.left
-        const pivotY = e.clientY - rect.top
+        const { x: pivotX, y: pivotY } = viewportCoordinates(ctx)(e)
 
-        this.#ctx.setTransform(zoomAt(t, t.scale * multiplier, limits, pivotX, pivotY))
+        if (!this.enabled || this.#attachment !== attachment) return
+        ctx.setTransform(zoomAt({ x, y, scale, rotation }, scale * multiplier, limits, pivotX, pivotY))
     }
 }

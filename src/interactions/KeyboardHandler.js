@@ -1,12 +1,24 @@
 import { zoomAt } from '../TransformState.js'
 
+/** A custom scroll region owns native arrows only on its scrollable axis. */
+function ownsArrowScroll(element, axis) {
+    const horizontal = axis === 'x'
+    const hasOverflow = horizontal ? element.scrollWidth > element.clientWidth
+        : element.scrollHeight > element.clientHeight
+    if (!hasOverflow) return false
+    const style = element.ownerDocument?.defaultView?.getComputedStyle?.(element)
+    const overflow = horizontal ? style?.overflowX : style?.overflowY
+    // Keep ownership even at a scroll boundary (including RTL scroll positions).
+    return overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay'
+}
+
 /**
  * Keyboard interaction — arrows for pan, +/- for zoom, R for rotate.
  *
  * @implements {import('../types.d.ts').IInteractionHandler}
  */
 export class KeyboardHandler {
-    /** @type {import('../types.d.ts').InteractionContext | null} */ #ctx = null
+    /** @type {{ ctx: import('../types.d.ts').InteractionContext } | null} */ #attachment = null
     /** @type {number} */ #panStep
     /** @type {number} */ #zoomStep
     /** @type {number} */ #rotateStep
@@ -38,23 +50,39 @@ export class KeyboardHandler {
      */
     attach(ctx) {
         this.detach()
-        this.#ctx = ctx
+        this.#attachment = { ctx }
         ctx.viewportElement.addEventListener('keydown', this.#onKeyDown)
     }
 
     detach() {
-        if (!this.#ctx) return
-        this.#ctx.viewportElement.removeEventListener('keydown', this.#onKeyDown)
-        this.#ctx = null
+        if (!this.#attachment) return
+        this.#attachment.ctx.viewportElement.removeEventListener('keydown', this.#onKeyDown)
+        this.#attachment = null
     }
 
     /** @param {KeyboardEvent} e */
     #handleKeyDown(e) {
-        if (!this.enabled || !this.#ctx || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+        const attachment = this.#attachment
+        const ctx = attachment?.ctx
+        if (!this.enabled || !ctx || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+        if (e.altKey || e.ctrlKey || e.metaKey) return
+        const scrollAxis = ['ArrowLeft', 'ArrowRight'].includes(e.key) ? 'x'
+            : ['ArrowUp', 'ArrowDown'].includes(e.key) ? 'y' : null
+        // Custom masks can contain editable or native media controls, including inside a
+        // shadow root whose host is the retargeted event target.
+        for (const node of e.composedPath()) {
+            if (node === ctx.viewportElement) break
+            if (node.matches?.('input, textarea, select, audio[controls], video[controls], [contenteditable]:not([contenteditable="false" i])')) return
+            const roles = node.getAttribute?.('role')
+            if (roles && /(?:^|\s)(?:textbox|searchbox|combobox|listbox|slider|spinbutton|tab|tablist|radio|radiogroup)(?:\s|$)/i.test(roles)) return
+            if (scrollAxis && ownsArrowScroll(node, scrollAxis)) return
+        }
 
-        if (e.ctrlKey || e.metaKey || e.altKey) return
-        const t = this.#ctx.getTransform()
-        const { limits } = this.#ctx
+        // TransformState exposes its coordinates through prototype getters.
+        const { x, y, scale, rotation, ...extra } = ctx.getTransform()
+        const t = { ...extra, x, y, scale, rotation }
+        if (!this.enabled || this.#attachment !== attachment) return
+        const { limits } = ctx
         /** @type {import('../types.d.ts').Transform | null} */
         let next = null
 
@@ -74,7 +102,7 @@ export class KeyboardHandler {
             case '+':
             case '=':
             case '-': {
-                const { width, height } = this.#ctx.viewportSize
+                const { width, height } = ctx.viewportSize
                 const scale = t.scale + (e.key === '-' ? -this.#zoomStep : this.#zoomStep)
                 next = zoomAt(t, scale, limits, width / 2, height / 2)
                 break
@@ -89,9 +117,9 @@ export class KeyboardHandler {
                 return
         }
 
-        if (next) {
+        if (next && this.enabled && this.#attachment === attachment) {
             e.preventDefault()
-            this.#ctx.setTransform(next)
+            ctx.setTransform(next)
         }
     }
 }

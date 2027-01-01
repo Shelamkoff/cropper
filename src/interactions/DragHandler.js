@@ -1,3 +1,23 @@
+import { viewportCoordinates } from './coordinates.js'
+
+const POINTER_CONTROL = [
+    'button', 'input', 'textarea', 'select', 'option', 'label', 'a[href]', 'summary',
+    'audio[controls]', 'video[controls]',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[role="button"]', '[role="link"]', '[role="checkbox"]', '[role="radio"]',
+    '[role="switch"]', '[role="textbox"]', '[role="searchbox"]', '[role="slider"]',
+    '[role="spinbutton"]', '[role="combobox"]', '[role="listbox"]', '[role="option"]',
+    '[role="tab"]', '[role="menuitem"]', '[role="menuitemcheckbox"]', '[role="menuitemradio"]',
+    '[role="scrollbar"]',
+].join(', ')
+
+/** @param {HTMLElement} element @param {number} pointerId */
+function releaseCapture(element, pointerId) {
+    try {
+        if (element.hasPointerCapture?.(pointerId)) element.releasePointerCapture(pointerId)
+    } catch { /* capture may already be released */ }
+}
+
 /**
  * Drag/pan interaction — pointer-based with capture.
  *
@@ -5,14 +25,15 @@
  */
 export class DragHandler {
     /** @type {import('../types.d.ts').InteractionContext | null} */ #ctx = null
-    /** @type {number} */ #startX = 0
-    /** @type {number} */ #startY = 0
-    /** @type {number} */ #startTx = 0
-    /** @type {number} */ #startTy = 0
-    /** @type {number | null} */ #pointerId = null
+    /** @type {{ element: HTMLElement, pointerId: number, trackButtons: boolean } | null} */ #drag = null
+    /** @type {number} */ #lastX = 0
+    /** @type {number} */ #lastY = 0
     #enabled = true
+    /** @type {Document | null} */ #dragDocument = null
+    #onBlur = () => this.#cancelDrag()
 
     get enabled() { return this.#enabled }
+
     set enabled(value) {
         this.#enabled = value
         if (!value) this.#cancelDrag()
@@ -52,7 +73,8 @@ export class DragHandler {
         el.removeEventListener('pointercancel', this.#onUp)
         el.removeEventListener('lostpointercapture', this.#onUp)
         this.#ctx = null
-        this.#cancelDrag(el)
+        // Releasing capture can synchronously dispatch another press.
+        this.#cancelDrag()
     }
 
     /** @param {PointerEvent} e */
@@ -64,51 +86,87 @@ export class DragHandler {
             this.#cancelDrag()
             return
         }
-        if (this.#pointerId !== null) return
+        if (e.defaultPrevented || this.#drag) return
         const ctx = this.#ctx
-        const t = ctx.getTransform()
-        if (this.#ctx !== ctx || !this.enabled || this.#pointerId !== null) return
-        this.#pointerId = e.pointerId
-        this.#startX = e.clientX
-        this.#startY = e.clientY
-        this.#startTx = t.x
-        this.#startTy = t.y
+        // Custom masks can contain native and ARIA controls. Do not steal
+        // their initial press, including a control in an open shadow root.
+        for (const node of e.composedPath()) {
+            if (node === ctx.viewportElement) break
+            if (node.matches?.(POINTER_CONTROL)) return
+        }
+        if (!this.enabled || this.#ctx !== ctx || e.defaultPrevented || this.#drag) return
+        const drag = {
+            element: ctx.viewportElement,
+            pointerId: e.pointerId,
+            // Some synthetic pointer streams do not supply a button mask.
+            trackButtons: (e.pointerType === 'mouse' || e.pointerType === 'pen') && (e.buttons & 1) !== 0,
+        }
+        this.#drag = drag
+        const point = viewportCoordinates(ctx)(e)
+        if (this.#drag !== drag) return
+        this.#lastX = point.x
+        this.#lastY = point.y
         try {
-            ctx.viewportElement.setPointerCapture(e.pointerId)
+            drag.element.setPointerCapture(drag.pointerId)
         } catch {
-            this.#cancelDrag()
+            // The pointer or viewport can disappear during pointerdown.
+            if (this.#drag === drag) this.#cancelDrag()
             return
         }
+        // A capture hook can disable or detach this handler before returning.
+        if (this.#drag !== drag) {
+            if (this.#drag?.element !== drag.element || this.#drag.pointerId !== drag.pointerId) {
+                releaseCapture(drag.element, drag.pointerId)
+            }
+            return
+        }
+        // Capture can be declined without throwing. A release outside the
+        // viewport or focus loss must still end the gesture.
+        this.#dragDocument = drag.element.ownerDocument
+        this.#dragDocument?.addEventListener('pointerup', this.#onUp, true)
+        this.#dragDocument?.addEventListener('pointercancel', this.#onUp, true)
+        this.#dragDocument?.defaultView?.addEventListener('blur', this.#onBlur)
         e.preventDefault()
     }
 
     /** @param {PointerEvent} e */
     #handleMove(e) {
-        if (!this.#ctx || this.#pointerId === null || e.pointerId !== this.#pointerId) return
-        const dx = e.clientX - this.#startX
-        const dy = e.clientY - this.#startY
-        const t = this.#ctx.getTransform()
-        this.#ctx.setTransform({
-            x: this.#startTx + dx,
-            y: this.#startTy + dy,
-            scale: t.scale,
-            rotation: t.rotation,
-        })
+        const drag = this.#drag
+        if (!drag || !this.#ctx || e.pointerId !== drag.pointerId) return
+        // A mouse-button or pen-tip release can leave a secondary button
+        // pressed, so pointerup may not fire until the final release.
+        if (drag.trackButtons && (e.buttons & 1) === 0) {
+            this.#cancelDrag()
+            return
+        }
+        const point = viewportCoordinates(this.#ctx)(e)
+        if (this.#drag !== drag) return
+        const dx = point.x - this.#lastX
+        const dy = point.y - this.#lastY
+        // Zoom and other controls may have moved the crop since the last event.
+        this.#lastX = point.x
+        this.#lastY = point.y
+        // Rebase on consumed movement without applying its delta to the crop.
+        if (e.defaultPrevented) return
+        const { x, y, scale, rotation } = this.#ctx.getTransform()
+        if (this.#drag !== drag) return
+        this.#ctx.setTransform({ x: x + dx, y: y + dy, scale, rotation })
     }
 
     /** @param {PointerEvent} e */
     #handleUp(e) {
-        if (e.pointerId !== this.#pointerId) return
+        if (e.pointerId !== this.#drag?.pointerId) return
         if (e.type === 'lostpointercapture' && e.target !== this.#ctx?.viewportElement) return
         this.#cancelDrag()
     }
 
-    #cancelDrag(el = this.#ctx?.viewportElement) {
-        const id = this.#pointerId
-        this.#pointerId = null
-        if (id === null || !el) return
-        try {
-            if (el.hasPointerCapture?.(id)) el.releasePointerCapture(id)
-        } catch { /* capture may already be released */ }
+    #cancelDrag() {
+        this.#dragDocument?.removeEventListener('pointerup', this.#onUp, true)
+        this.#dragDocument?.removeEventListener('pointercancel', this.#onUp, true)
+        this.#dragDocument?.defaultView?.removeEventListener('blur', this.#onBlur)
+        this.#dragDocument = null
+        const drag = this.#drag
+        this.#drag = null
+        if (drag) releaseCapture(drag.element, drag.pointerId)
     }
 }

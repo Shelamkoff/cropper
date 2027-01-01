@@ -3,9 +3,11 @@
 
 /* ── Variables ──────────────────────────────────────────── */
 
-/* Scoped variables — defined on both overlay (modal) and viewport (inline) */
+/* Scoped variables — modal, inline viewport and standalone toolbar.
+   A toolbar inside an existing component inherits that component's palette. */
 .oe-cropper-overlay,
-.oe-cropper-viewport {
+.oe-cropper-viewport,
+.oe-cropper-toolbar:where(:not(.oe-cropper-overlay *, .oe-cropper-viewport *)) {
     --_overlay-bg: var(--oe-cropper-overlay-bg, rgba(0, 0, 0, 0.7));
     --_dialog-bg: var(--oe-cropper-dialog-bg, var(--oe-card, #1a1a1a));
     --_dialog-radius: var(--oe-cropper-dialog-radius, 12px);
@@ -21,18 +23,20 @@
     --_btn-hover: var(--oe-cropper-btn-hover, rgba(255, 255, 255, 0.1));
 }
 
-/* Light theme overrides — targets both overlay (modal) and viewport (inline) */
+/* Light theme overrides — modal, inline and standalone scopes. */
 .oe-theme-light .oe-cropper-overlay,
 .oe-cropper-overlay.oe-theme-light,
 .oe-theme-light .oe-cropper-viewport,
-.oe-cropper-viewport.oe-theme-light {
-    --_dialog-bg: var(--oe-card, #fff);
-    --_text: var(--oe-text-1, #1a1a1a);
-    --_text-muted: var(--oe-text-2, #666);
-    --_border: var(--oe-border, #ddd);
-    --_surface: var(--oe-surface-2, #f5f5f5);
-    --_mask-color: rgba(0, 0, 0, 0.5);
-    --_btn-hover: rgba(0, 0, 0, 0.08);
+.oe-cropper-viewport.oe-theme-light,
+.oe-theme-light .oe-cropper-toolbar:where(:not(.oe-cropper-overlay *, .oe-cropper-viewport *)),
+.oe-cropper-toolbar.oe-theme-light:where(:not(.oe-cropper-overlay *, .oe-cropper-viewport *)) {
+    --_dialog-bg: var(--oe-cropper-dialog-bg, var(--oe-card, #fff));
+    --_text: var(--oe-cropper-text, var(--oe-text-1, #1a1a1a));
+    --_text-muted: var(--oe-cropper-text-muted, var(--oe-text-2, #666));
+    --_border: var(--oe-cropper-border, var(--oe-border, #ddd));
+    --_surface: var(--oe-cropper-surface, var(--oe-surface-2, #f5f5f5));
+    --_mask-color: var(--oe-cropper-mask-color, rgba(0, 0, 0, 0.5));
+    --_btn-hover: var(--oe-cropper-btn-hover, rgba(0, 0, 0, 0.08));
 }
 
 /* ── Overlay ────────────────────────────────────────────── */
@@ -56,11 +60,12 @@
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
     display: flex;
     flex-direction: column;
+    box-sizing: border-box;
     gap: 12px;
     padding: 16px;
     max-width: calc(100vw - 32px);
     max-height: calc(100vh - 32px);
-    overflow: hidden;
+    overflow: auto;
 }
 
 /* ── Title ──────────────────────────────────────────────── */
@@ -71,13 +76,22 @@
     color: var(--_text);
     text-align: center;
     padding: 0 0 4px;
+    flex-shrink: 0;
 }
 
 /* ── Container (wraps viewport) ─────────────────────────── */
 
 .oe-cropper-container {
     display: flex;
+    flex-direction: column;
+    align-items: center;
     justify-content: center;
+    /* Keep a usable crop area even if the remaining controls need scrolling. */
+    min-height: 4rem;
+}
+
+.oe-cropper-container > .oe-cropper-viewport {
+    max-width: 100%;
 }
 
 /* ── Viewport ───────────────────────────────────────────── */
@@ -92,6 +106,10 @@
     -webkit-user-select: none;
     cursor: grab;
     outline: none;
+}
+
+.oe-cropper-viewport--native-touch {
+    touch-action: auto;
 }
 
 .oe-cropper-viewport:active {
@@ -110,6 +128,7 @@
     top: 0;
     left: 0;
     max-width: none;
+    max-height: none;
     pointer-events: none;
     will-change: transform;
 }
@@ -161,6 +180,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    flex-wrap: wrap;
+    flex-shrink: 0;
     gap: 8px;
     padding: 4px 0;
 }
@@ -241,6 +262,7 @@
     gap: 8px;
     justify-content: flex-end;
     padding: 4px 0 0;
+    flex-shrink: 0;
 }
 
 .oe-cropper-btn {
@@ -274,6 +296,7 @@
     }
 }
 
+.oe-cropper-toolbar__slider:focus-visible,
 .oe-cropper-btn:focus-visible {
     outline: 2px solid var(--oe-focus-ring, Highlight);
     outline-offset: 2px;

@@ -1,4 +1,5 @@
 import { EventBus } from '@shelamkoff/event-bus'
+import { readOptions, readTransform } from './options.js'
 import { TransformState } from './TransformState.js'
 import { Viewport } from './Viewport.js'
 import { Renderer, setFillColor } from './Renderer.js'
@@ -35,11 +36,27 @@ function reportCleanupError(message, error) {
     }
 }
 
+/** @type {(cropper: Cropper) => { x: number, y: number }} */
+let viewportCenter
+
+// Internal dialog helper, not a package export. Use the same measured
+// crop coordinates as the keyboard, mask and renderer without a layout read.
+export function getViewportCenter(cropper) {
+    return viewportCenter(cropper)
+}
+
 /**
  * Cropper facade — the main public class.
  * Orchestrates Viewport, Shape, Interactions, Renderer, and EventBus.
  */
 export class Cropper {
+    static {
+        viewportCenter = cropper => ({
+            x: cropper.#viewportSize.width / 2,
+            y: cropper.#viewportSize.height / 2,
+        })
+    }
+
     /** @type {EventBus<import('./types.d.ts').CropperEventMap>} */ #events
     /** @type {Viewport | null} */ #viewport = null
     /** @type {TransformState} */ #state
@@ -58,12 +75,14 @@ export class Cropper {
     /** @type {Document | null} */ #ownerDocument
     /** @type {boolean} */ #destroyed = false
     /** @type {boolean} */ #ready = false
+    /** @type {boolean} */ #fitted = false
 
     /**
      * @param {import('./types.d.ts').CropperOptions} options
      */
     constructor(options) {
         if (!isConfigObject(options)) throw new TypeError('Cropper options must be an object')
+        options = readOptions(options, ['source', 'container'])
         const validSource = (typeof options.source === 'string' && options.source.trim() !== '')
             || isBlob(options.source)
             || isImageElement(options.source)
@@ -94,22 +113,15 @@ export class Cropper {
         if (options.theme !== undefined && options.theme !== 'light' && options.theme !== 'dark') {
             throw new TypeError('Cropper theme must be "light" or "dark"')
         }
-        if (options.shapeStrategy && ['renderMask', 'getClipRegion', 'update', 'destroy']
-            .some(method => typeof options.shapeStrategy[method] !== 'function')) {
+        if (options.shapeStrategy !== undefined && (!options.shapeStrategy
+            || ['renderMask', 'getClipRegion', 'update', 'destroy']
+                .some(method => typeof options.shapeStrategy[method] !== 'function'))) {
             throw new TypeError('Cropper shapeStrategy does not implement IShapeStrategy')
         }
         this.#options = {
             ...options,
-            viewportSize: typeof options.viewportSize === 'object' && options.viewportSize !== null
-                ? { ...options.viewportSize }
-                : options.viewportSize,
-            shape: options.shape ? { ...options.shape } : undefined,
-            output: options.output ? { ...options.output } : undefined,
-            limits: options.limits ? { ...options.limits } : undefined,
-            initialTransform: options.initialTransform ? { ...options.initialTransform } : undefined,
             interactions: options.interactions ? [...options.interactions] : undefined,
             customInteractions: options.customInteractions ? [...options.customInteractions] : undefined,
-            locale: options.locale ? { ...options.locale } : undefined,
         }
         this.#mountContainer = this.#options.container ?? null
         this.#events = new EventBus()
@@ -193,6 +205,7 @@ export class Cropper {
                 ...this.#options.initialTransform,
             }).clamp(this.#limits)
             this.#state = this.#initialState
+            this.#fitted = true
 
             // Transfer shape ownership to the viewport after its custom mask
             // has finished installing. A callback can destroy us during setup.
@@ -200,7 +213,10 @@ export class Cropper {
             this.#shape = null
             let viewport
             try {
-                viewport = new Viewport({ image, shape, size: this.#viewportSize, ownerDocument: this.#ownerDocument })
+                viewport = new Viewport({
+                    image, shape, size: this.#viewportSize, ownerDocument: this.#ownerDocument,
+                    label: this.#options.locale?.viewportLabel,
+                })
             } catch (error) {
                 try { shape.destroy() } catch { /* preserve the initialization error */ }
                 throw error
@@ -215,15 +231,18 @@ export class Cropper {
             this.#viewport = viewport
             viewport.applyTransform(this.#state)
 
+            // Do not block native touch scrolling when no enabled crop
+            // interaction owns touch gestures. Custom handlers retain the
+            // existing gesture surface because their input policy is unknown.
+            const interactions = this.#options.interactions ?? DEFAULT_INTERACTIONS
+            if (!interactions.includes('drag') && !interactions.includes('pinch')
+                && !this.#options.customInteractions?.length) {
+                viewport.element.classList.add('oe-cropper-viewport--native-touch')
+            }
+
             // Apply theme class
             if (this.#options.theme === 'light') {
                 viewport.element.classList.add('oe-theme-light')
-            }
-
-            // Mount if container provided
-            if (this.#mountContainer) {
-                viewport.mount(this.#mountContainer)
-                if (this.#destroyed) return
             }
 
             // Handle viewport resize
@@ -234,7 +253,9 @@ export class Cropper {
                 const nextFit = calcFitScale(imageSize, size)
                 const ratio = nextFit / previousFit
 
-                this.#state = this.#remapForResize(this.#state, previousSize, size, ratio)
+                const previous = this.#state
+                const next = this.#remapForResize(previous, previousSize, size, ratio)
+                this.#state = next
                 this.#initialState = this.#remapForResize(this.#initialState, previousSize, size, ratio)
                 this.#viewportSize = size
                 this.#viewport?.applyTransform(this.#state)
@@ -245,6 +266,17 @@ export class Cropper {
                         error: error instanceof Error ? error : new Error(String(error)),
                     })
                 }
+                // A custom shape or error listener can replace the transform or destroy the cropper.
+                if (!this.#destroyed && this.#state === next && !next.equals(previous)) {
+                    this.#events.emit('change', { transform: next.toPlain() })
+                }
+            }
+
+            // Mount after installing the resize handler: the connected viewport
+            // may reconcile its initial content box synchronously.
+            if (this.#mountContainer) {
+                viewport.mount(this.#mountContainer)
+                if (this.#destroyed) return
             }
 
             // Create and attach interaction handlers
@@ -315,13 +347,13 @@ export class Cropper {
             getTransform: () => cropper.#state.toPlain(),
             setTransform: (t) => cropper.setTransform(t),
             get viewportElement() { return viewportElement },
-            get viewportSize() { return cropper.#viewportSize },
+            get viewportSize() { return { ...cropper.#viewportSize } },
             get imageSize() {
                 return cropper.#image
                     ? { width: cropper.#image.naturalWidth, height: cropper.#image.naturalHeight }
                     : { width: 0, height: 0 }
             },
-            get limits() { return cropper.#limits },
+            get limits() { return { ...cropper.#limits } },
         }
     }
 
@@ -361,7 +393,7 @@ export class Cropper {
     /**
      * @template {keyof import('./types.d.ts').CropperEventMap} E
      * @param {E} event
-     * @param {(...args: import('./types.d.ts').CropperEventMap[E]) => void} handler
+     * @param {(this: undefined, ...args: import('./types.d.ts').CropperEventMap[E]) => void} handler
      * @returns {() => void}
      */
     on(event, handler) {
@@ -379,7 +411,7 @@ export class Cropper {
     /**
      * @template {keyof import('./types.d.ts').CropperEventMap} E
      * @param {E} event
-     * @param {(...args: import('./types.d.ts').CropperEventMap[E]) => void} handler
+     * @param {(this: undefined, ...args: import('./types.d.ts').CropperEventMap[E]) => void} handler
      * @returns {() => void}
      */
     once(event, handler) {
@@ -402,9 +434,13 @@ export class Cropper {
      * @param {Partial<import('./types.d.ts').Transform>} partial
      */
     setTransform(partial) {
-        this.#assertAlive()
+        this.#assertFitted()
+        // Structural getters may synchronously edit or destroy the cropper.
+        // Merge the snapshot into the state that is current after those reads.
+        const patch = readTransform(partial)
+        this.#assertFitted()
         const prev = this.#state
-        const next = TransformState.from({ ...prev.toPlain(), ...partial }).clamp(this.#limits)
+        const next = TransformState.from({ ...prev.toPlain(), ...patch }).clamp(this.#limits)
         if (next.equals(prev)) return
 
         this.#state = next
@@ -416,6 +452,7 @@ export class Cropper {
     reset() {
         this.#assertAlive()
         if (this.#state.equals(this.#initialState)) return
+        this.#assertFitted()
         this.#state = this.#initialState
         this.#viewport?.applyTransform(this.#state)
         this.#events.emit('change', { transform: this.#state.toPlain() })
@@ -434,16 +471,22 @@ export class Cropper {
 
         if (!this.#shape) throw new Error('Cropper is destroyed')
         const transform = this.#state
+        const image = this.#image
+        const viewportSize = this.#viewportSize
         let blob
         try {
-            const clipRegion = this.#shape.getClipRegion(this.#viewportSize)
+            // The custom clip callback can synchronously mount or resize the
+            // cropper. Keep its input size, fitted scale and transform from
+            // the same invocation, without rolling back the newer preview.
             const fitScale = this.#viewport?.fitScale ?? calcFitScale(
-                { width: this.#image.naturalWidth, height: this.#image.naturalHeight },
-                this.#viewportSize,
+                { width: image.naturalWidth, height: image.naturalHeight },
+                viewportSize,
             )
+            const clipRegion = this.#shape.getClipRegion(viewportSize)
+            this.#assertAlive()
 
             blob = await this.#renderer.render({
-                image: this.#image,
+                image,
                 transform,
                 clipRegion,
                 fitScale,
@@ -512,8 +555,17 @@ export class Cropper {
             reportCleanupError('Cropper: image cleanup failed', error)
         }
         this.#image = null
+        this.#fitted = false
         this.#mountContainer = null
         this.#options = { source: '' }
+    }
+
+    #assertFitted() {
+        this.#assertAlive()
+        // Public edits cannot be committed against the provisional pre-image
+        // transform. A custom mask/interaction may still edit once the fitted
+        // state exists, even before the ready event.
+        if (!this.#fitted) throw new Error('Image geometry not initialized')
     }
 
     // ── Public API: Lifecycle ──────────────────────────────

@@ -16,7 +16,10 @@
       },
       "import": "./dist/src/index.js"
     },
-    "./styles.css": "./dist/styles/cropper.css",
+    "./styles.css": {
+      "types": "./dist/styles/cropper.d.ts",
+      "default": "./dist/styles/cropper.css"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -29,7 +32,7 @@
     "build": "node scripts/build-package.mjs",
     "demo": "node scripts/dev-server.mjs /demo.html",
     "test": "node scripts/run-node-tests.mjs tests .test.js",
-    "test:types": "tsc --noEmit --strict --module NodeNext --target ES2022 tests/package/consumer.mts",
+    "test:types": "tsc --noEmit --strict --noUncheckedSideEffectImports --module NodeNext --target ES2022 tests/package/consumer.mts",
     "test:browser": "node scripts/run-node-tests.mjs tests/browser .test.mjs",
     "check": "npm test && npm run build && npm run test:types && npm run test:browser",
     "prepublishOnly": "npm test",

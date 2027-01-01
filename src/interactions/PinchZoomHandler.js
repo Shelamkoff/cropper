@@ -1,4 +1,12 @@
+import { viewportCoordinates } from './coordinates.js'
 import { clamp } from '../utils.js'
+
+/** @typedef {{ distance: number, midpoint: {x: number, y: number}, transform: import('../types.d.ts').Transform }} PinchSample */
+
+/** @param {import('../types.d.ts').Transform} transform */
+function snapshot({ x, y, scale, rotation }) {
+    return { x, y, scale, rotation }
+}
 
 /**
  * Pinch-to-zoom interaction for touch devices.
@@ -8,15 +16,15 @@ import { clamp } from '../utils.js'
  * @implements {import('../types.d.ts').IInteractionHandler}
  */
 export class PinchZoomHandler {
-    /** @type {import('../types.d.ts').InteractionContext | null} */ #ctx = null
-    /** @type {number} */ #startDist = 0
-    /** @type {number} */ #startScale = 1
-    /** @type {{ x: number, y: number }} */ #startMid = { x: 0, y: 0 }
-    /** @type {{ x: number, y: number }} */ #startOffset = { x: 0, y: 0 }
+    /** @type {{ ctx: import('../types.d.ts').InteractionContext } | null} */ #attachment = null
+    /** @type {PinchSample | null} */ #start = null
+    /** @type {PinchSample | null} */ #last = null
     /** @type {boolean} */ #active = false
+    /** @type {number[]} */ #identifiers = []
     #enabled = true
 
     get enabled() { return this.#enabled }
+
     set enabled(value) {
         this.#enabled = value
         if (!value) this.#active = false
@@ -37,7 +45,7 @@ export class PinchZoomHandler {
      */
     attach(ctx) {
         this.detach()
-        this.#ctx = ctx
+        this.#attachment = { ctx }
         const el = ctx.viewportElement
         el.addEventListener('touchstart', this.#onTouchStart, { passive: false })
         el.addEventListener('touchmove', this.#onTouchMove, { passive: false })
@@ -46,65 +54,85 @@ export class PinchZoomHandler {
     }
 
     detach() {
-        if (!this.#ctx) return
-        const el = this.#ctx.viewportElement
+        if (!this.#attachment) return
+        const el = this.#attachment.ctx.viewportElement
         el.removeEventListener('touchstart', this.#onTouchStart)
         el.removeEventListener('touchmove', this.#onTouchMove)
         el.removeEventListener('touchend', this.#onTouchEnd)
         el.removeEventListener('touchcancel', this.#onTouchEnd)
-        this.#ctx = null
+        this.#attachment = null
         this.#active = false
     }
 
     /** @param {TouchEvent} e */
     #handleStart(e) {
-        if (!this.enabled || !this.#ctx || e.touches.length < 2) return
-        e.preventDefault()
-        this.#active = true
-
-        const rect = this.#ctx.viewportElement.getBoundingClientRect()
-        const t1 = e.touches[0]
-        const t2 = e.touches[1]
-
-        this.#startDist = this.#distance(t1, t2)
-        if (this.#startDist <= 0) {
+        if (!this.enabled || !this.#attachment || e.touches.length < 2) return
+        if (e.defaultPrevented) {
             this.#active = false
             return
         }
-        this.#startMid = this.#midpoint(t1, t2, rect)
-
-        const t = this.#ctx.getTransform()
-        this.#startScale = t.scale
-        this.#startOffset = { x: t.x, y: t.y }
+        const attachment = this.#attachment
+        const { ctx } = attachment
+        const pair = this.#measure(e, ctx)
+        if (!this.enabled || this.#attachment !== attachment) return
+        if (pair?.retained) {
+            e.preventDefault()
+            return
+        }
+        this.#active = !!pair && pair.distance > 0
+        if (!pair || !this.#active) return
+        e.preventDefault()
+        const transform = snapshot(ctx.getTransform())
+        if (!this.#active || this.#attachment !== attachment) return
+        this.#identifiers = pair.identifiers
+        this.#start = {
+            distance: pair.distance, midpoint: pair.midpoint,
+            transform,
+        }
+        this.#last = this.#start
     }
 
     /** @param {TouchEvent} e */
     #handleMove(e) {
-        if (!this.#active || !this.#ctx || e.touches.length < 2) return
+        if (!this.#active || !this.#start || !this.#last || !this.#attachment || e.defaultPrevented || e.touches.length < 2) return
+        const attachment = this.#attachment
+        const { ctx } = attachment
+        const pair = this.#measure(e, ctx)
+        if (!this.enabled || this.#attachment !== attachment) return
+        if (!pair) {
+            this.#active = false
+            return
+        }
         e.preventDefault()
+        const { distance, midpoint } = pair
 
-        const rect = this.#ctx.viewportElement.getBoundingClientRect()
-        const t1 = e.touches[0]
-        const t2 = e.touches[1]
+        const { limits } = ctx
+        const current = snapshot(ctx.getTransform())
+        if (!this.#active || this.#attachment !== attachment) return
+        const last = this.#last
+        // A wheel or programmatic edit between touch events moves the pivot.
+        if (current.scale !== last.transform.scale || current.x !== last.transform.x || current.y !== last.transform.y) {
+            this.#start = {
+                distance: last.distance || distance || this.#start.distance,
+                midpoint: last.midpoint, transform: current,
+            }
+        }
 
-        const dist = this.#distance(t1, t2)
-        const mid = this.#midpoint(t1, t2, rect)
-        const { limits } = this.#ctx
+        const start = this.#start
+        const ratio = distance / start.distance
+        const newScale = clamp(start.transform.scale * ratio, limits.minScale, limits.maxScale)
+        const actualRatio = newScale / start.transform.scale
 
-        const ratio = dist / this.#startDist
-        const newScale = clamp(this.#startScale * ratio, limits.minScale, limits.maxScale)
-        const actualRatio = newScale / this.#startScale
-
-        // Pan: midpoint movement + zoom pivot adjustment
-        const dx = mid.x - this.#startMid.x
-        const dy = mid.y - this.#startMid.y
-
-        this.#ctx.setTransform({
-            x: this.#startMid.x - (this.#startMid.x - this.#startOffset.x) * actualRatio + dx,
-            y: this.#startMid.y - (this.#startMid.y - this.#startOffset.y) * actualRatio + dy,
+        // Keep the pivot under the moving midpoint, even at the zoom limits.
+        const next = {
+            x: midpoint.x - (start.midpoint.x - start.transform.x) * actualRatio,
+            y: midpoint.y - (start.midpoint.y - start.transform.y) * actualRatio,
             scale: newScale,
-            rotation: this.#ctx.getTransform().rotation,
-        })
+            rotation: current.rotation,
+        }
+        if (!this.#active || this.#attachment !== attachment) return
+        this.#last = { distance, midpoint, transform: next }
+        ctx.setTransform(next)
     }
 
     /** @param {TouchEvent} e */
@@ -116,25 +144,40 @@ export class PinchZoomHandler {
         this.#active = false
     }
 
-    /**
-     * @param {Touch} a
-     * @param {Touch} b
-     * @returns {number}
-     */
-    #distance(a, b) {
-        return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
-    }
-
-    /**
-     * @param {Touch} a
-     * @param {Touch} b
-     * @param {DOMRect} rect
-     * @returns {{ x: number, y: number }}
-     */
-    #midpoint(a, b, rect) {
+    /** @param {TouchEvent} event @param {import('../types.d.ts').InteractionContext} ctx */
+    #measure(event, ctx) {
+        // touches spans the document. The two contacts may start on
+        // different descendants, so targetTouches is too narrow.
+        const viewport = ctx.viewportElement
+        let assigned = null
+        const touches = Array.from(event.touches).filter(({ target }) => {
+            if (!target || viewport.contains(target)) return true
+            // A contact on assigned light DOM is delivered to the viewport
+            // through its slot, although contains() is false. Consult only
+            // slots in this viewport's own tree, not sibling slots or nested
+            // shadow roots. assignedSlot itself hides closed-root assignments.
+            assigned ??= viewport.getRootNode?.()?.host
+                ? Array.from(viewport.querySelectorAll('slot'))
+                    .flatMap(slot => slot.assignedNodes({ flatten: true }))
+                : []
+            return assigned.some(node => node === target || node.contains(target))
+        })
+        if (touches.length < 2) return null
+        // TouchList order is not stable. Keep the original pair when an
+        // unrelated finger arrives, moves or leaves, then rebase on handoff.
+        const tracked = this.#active && this.#identifiers.length
+            ? touches.filter(touch => this.#identifiers.includes(touch.identifier))
+            : []
+        const retained = tracked.length === 2
+        const [first, second] = retained ? tracked : touches
+        const identifiers = first.identifier !== second.identifier ? [first.identifier, second.identifier] : []
+        const local = viewportCoordinates(ctx)
+        const a = local(first)
+        const b = local(second)
         return {
-            x: (a.clientX + b.clientX) / 2 - rect.left,
-            y: (a.clientY + b.clientY) / 2 - rect.top,
+            identifiers, retained,
+            distance: Math.hypot(a.x - b.x, a.y - b.y),
+            midpoint: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
         }
     }
 }
