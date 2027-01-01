@@ -14,7 +14,13 @@ export class PinchZoomHandler {
     /** @type {{ x: number, y: number }} */ #startMid = { x: 0, y: 0 }
     /** @type {{ x: number, y: number }} */ #startOffset = { x: 0, y: 0 }
     /** @type {boolean} */ #active = false
-    enabled = true
+    #enabled = true
+
+    get enabled() { return this.#enabled }
+    set enabled(value) {
+        this.#enabled = value
+        if (!value) this.#active = false
+    }
 
     /** @type {(e: TouchEvent) => void} */ #onTouchStart
     /** @type {(e: TouchEvent) => void} */ #onTouchMove
@@ -103,7 +109,7 @@ export class PinchZoomHandler {
 
     /** @param {TouchEvent} e */
     #handleEnd(e) {
-        if (e.touches.length >= 2) {
+        if (this.#active && e.type !== 'touchcancel' && e.touches.length >= 2) {
             this.#handleStart(e)
             return
         }

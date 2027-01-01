@@ -119,13 +119,14 @@ export class Viewport {
     destroy() {
         if (this.#destroyed) return
         this.#destroyed = true
-        this.#resizeObserver?.disconnect()
+        const observer = this.#resizeObserver
         this.#resizeObserver = null
         this.#onResize = null
-        try {
-            this.#shape.destroy()
-        } finally {
-            this.#el.remove()
-        }
+        const errors = []
+        try { observer?.disconnect() } catch (error) { errors.push(error) }
+        try { this.#shape.destroy() } catch (error) { errors.push(error) }
+        try { this.#el.remove() } catch (error) { errors.push(error) }
+        if (errors.length === 1) throw errors[0]
+        if (errors.length) throw new AggregateError(errors, 'Failed to release cropper viewport')
     }
 }

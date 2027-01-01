@@ -46,7 +46,7 @@ test('keyboard zoom stays centered, respects its limits and releases the previou
     assert.equal(press(second, 'ArrowDown'), false)
 })
 
-test('composition keys cannot move the crop or rotate the image', () => {
+test('composition keys and browser shortcuts cannot move the crop or rotate the image', () => {
     const keyboard = new KeyboardHandler()
     const viewportElement = new EventTarget()
     const updates = []
@@ -57,8 +57,8 @@ test('composition keys cannot move the crop or rotate the image', () => {
         getTransform: () => ({ x: 0, y: 0, scale: 1, rotation: 0 }),
         setTransform: next => updates.push(next),
     })
-    for (const flags of [{ isComposing: true }, { keyCode: 229 }]) {
-        for (const key of ['r', 'ArrowDown', '+']) {
+    for (const flags of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+        for (const key of ['r', 'ArrowDown', 'ArrowLeft', '+', '=']) {
             const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ...flags })
             viewportElement.dispatchEvent(event)
             assert.equal(event.defaultPrevented, false)

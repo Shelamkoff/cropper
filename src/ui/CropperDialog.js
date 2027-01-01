@@ -1,6 +1,7 @@
 import { Cropper } from '../Cropper.js'
 import { Toolbar } from './Toolbar.js'
-import { clamp, isHTMLElement, resolveOwnerDocument } from '../utils.js'
+import { isHTMLElement, resolveOwnerDocument } from '../utils.js'
+import { zoomAt } from '../TransformState.js'
 
 /** @type {import('../types.d.ts').TransformLimits} */
 const DEFAULT_LIMITS = { minScale: 0.2, maxScale: 10, allowRotation: false }
@@ -19,7 +20,7 @@ function activeElementFor(element) {
 /** @param {KeyboardEvent} event */
 function handleDocumentKeydown(event, openDialogs) {
     const dialog = openDialogs[openDialogs.length - 1]
-    if (!dialog || event.isComposing || event.keyCode === 229) return
+    if (!dialog || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
         dialog.cancel()
         return
@@ -351,23 +352,11 @@ export class CropperDialog {
         const cy = element ? element.offsetHeight / 2 : 0
 
         switch (action) {
-            case 'zoomIn': {
-                const scale = clamp(transform.scale + step, this.#limits.minScale, this.#limits.maxScale)
-                const ratio = scale / transform.scale
-                this.#cropper.setTransform({ scale, x: cx - (cx - transform.x) * ratio, y: cy - (cy - transform.y) * ratio })
-                break
-            }
-            case 'zoomOut': {
-                const scale = clamp(transform.scale - step, this.#limits.minScale, this.#limits.maxScale)
-                const ratio = scale / transform.scale
-                this.#cropper.setTransform({ scale, x: cx - (cx - transform.x) * ratio, y: cy - (cy - transform.y) * ratio })
-                break
-            }
+            case 'zoomIn':
+            case 'zoomOut':
             case 'zoom': {
-                if (value === undefined) break
-                const scale = clamp(value, this.#limits.minScale, this.#limits.maxScale)
-                const ratio = scale / transform.scale
-                this.#cropper.setTransform({ scale, x: cx - (cx - transform.x) * ratio, y: cy - (cy - transform.y) * ratio })
+                const scale = action === 'zoom' ? value : transform.scale + (action === 'zoomIn' ? step : -step)
+                if (scale !== undefined) this.#cropper.setTransform(zoomAt(transform, scale, this.#limits, cx, cy))
                 break
             }
             case 'rotateLeft':

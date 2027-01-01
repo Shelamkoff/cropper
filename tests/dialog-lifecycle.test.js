@@ -64,7 +64,7 @@ function decodedImagePage(t) {
     return doc
 }
 
-test('mount, change, reset and dispose keep the author transform isolated', async t => {
+async function mountCropper(t) {
     const doc = decodedImagePage(t)
     const host = doc.querySelector('main')
     const cropper = new Cropper({
@@ -78,7 +78,41 @@ test('mount, change, reset and dispose keep the author transform isolated', asyn
         cropper.once('error', ({ error }) => reject(error))
     })
     cropper.mount(host)
-    assert.deepEqual((await ready).imageSize, { width: 400, height: 200 })
+    const { imageSize } = await ready
+    return { doc, host, cropper, imageSize }
+}
+
+test('destroy removes the crop even if resize observation cannot disconnect', async t => {
+    const { doc, host, cropper } = await mountCropper(t)
+    const failure = new Error('disconnect failed')
+    doc.defaultView.ResizeObserver.prototype.disconnect = () => { throw failure }
+    const log = t.mock.method(console, 'error', async () => { throw new Error('logging failed') })
+    cropper.destroy()
+    assert.equal(host.childElementCount, 0)
+    assert.equal(log.mock.calls[0].arguments[1], failure)
+})
+
+test('failed setup cannot detach an earlier interaction twice during reentrant destruction', async t => {
+    const doc = decodedImagePage(t)
+    const calls = []
+    const cropper = new Cropper({
+        ownerDocument: doc, source: 'portrait.png', viewportSize: 64, interactions: [],
+        customInteractions: [
+            { enabled: true, attach() {}, detach() { calls.push('first'); cropper.destroy() } },
+            { enabled: true, attach() { throw new Error('setup failed') }, detach() { calls.push('second') } },
+        ],
+    })
+    t.after(() => cropper.destroy())
+    const host = doc.querySelector('main')
+    cropper.mount(host)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls, ['second', 'first'])
+    assert.equal(host.childElementCount, 0)
+})
+
+test('mount, change, reset and dispose keep the author transform isolated', async t => {
+    const { doc, host, cropper, imageSize } = await mountCropper(t)
+    assert.deepEqual(imageSize, { width: 400, height: 200 })
     assert.equal(cropper.element.parentNode, host)
     const baseline = { x: 0, y: 50, scale: 1, rotation: 0 }
     assert.deepEqual(cropper.getTransform(), baseline)
@@ -97,6 +131,44 @@ test('mount, change, reset and dispose keep the author transform isolated', asyn
     assert.equal(host.childElementCount, 0)
     assert.equal(cropper.ready, false)
     assert.throws(() => cropper.setTransform({ x: 1 }), /destroyed/)
+})
+
+function press(target, key, cancelled = false) {
+    const doc = target.ownerDocument
+    if (cancelled) {
+        doc.addEventListener('keydown', event => event.preventDefault(), { once: true, capture: true })
+    }
+    target.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', {
+        key, bubbles: true, cancelable: true,
+    }))
+}
+
+test('cancelled navigation and rotation keys preserve the crop', async t => {
+    const { cropper } = await mountCropper(t)
+    const viewport = cropper.element
+    const before = cropper.getTransform()
+    for (const key of ['ArrowRight', '+', 'r']) press(viewport, key, true)
+    assert.deepEqual(cropper.getTransform(), before)
+    press(viewport, 'ArrowRight')
+    assert.equal(cropper.getTransform().x, before.x + 10)
+})
+
+test('cancelled Tab and Escape preserve the active crop dialog and its focus', async t => {
+    const doc = decodedImagePage(t)
+    const dialog = new CropperDialog('portrait.png', { ownerDocument: doc }).open()
+    t.after(() => dialog.destroy())
+    await new Promise(resolve => setImmediate(resolve))
+    const last = dialog.element.querySelector('.oe-cropper-btn--confirm')
+    last.focus()
+    press(last, 'Escape', true)
+    assert.equal(dialog.state, 'open')
+    press(last, 'Tab', true)
+    assert.equal(doc.activeElement, last)
+    press(last, 'Tab')
+    assert.equal(doc.activeElement, dialog.element.querySelector('.oe-cropper-viewport'))
+    press(doc.activeElement, 'Escape')
+    assert.equal(dialog.state, 'closed')
+    assert.equal(await dialog.result, null)
 })
 
 test('toolbar edits the preview and abort restores focus without committing a crop', async t => {

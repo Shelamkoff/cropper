@@ -1,4 +1,4 @@
-import { clamp } from '../utils.js'
+import { zoomAt } from '../TransformState.js'
 
 /**
  * Keyboard interaction — arrows for pan, +/- for zoom, R for rotate.
@@ -50,8 +50,9 @@ export class KeyboardHandler {
 
     /** @param {KeyboardEvent} e */
     #handleKeyDown(e) {
-        if (!this.enabled || !this.#ctx || e.isComposing || e.keyCode === 229) return
+        if (!this.enabled || !this.#ctx || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
 
+        if (e.ctrlKey || e.metaKey || e.altKey) return
         const t = this.#ctx.getTransform()
         const { limits } = this.#ctx
         /** @type {import('../types.d.ts').Transform | null} */
@@ -71,20 +72,11 @@ export class KeyboardHandler {
                 next = { ...t, y: t.y + this.#panStep }
                 break
             case '+':
-            case '=': {
-                const ns = clamp(t.scale + this.#zoomStep, limits.minScale, limits.maxScale)
-                const cx = this.#ctx.viewportSize.width / 2
-                const cy = this.#ctx.viewportSize.height / 2
-                const r = ns / t.scale
-                next = { ...t, scale: ns, x: cx - (cx - t.x) * r, y: cy - (cy - t.y) * r }
-                break
-            }
+            case '=':
             case '-': {
-                const ns = clamp(t.scale - this.#zoomStep, limits.minScale, limits.maxScale)
-                const cx = this.#ctx.viewportSize.width / 2
-                const cy = this.#ctx.viewportSize.height / 2
-                const r = ns / t.scale
-                next = { ...t, scale: ns, x: cx - (cx - t.x) * r, y: cy - (cy - t.y) * r }
+                const { width, height } = this.#ctx.viewportSize
+                const scale = t.scale + (e.key === '-' ? -this.#zoomStep : this.#zoomStep)
+                next = zoomAt(t, scale, limits, width / 2, height / 2)
                 break
             }
             case 'r':

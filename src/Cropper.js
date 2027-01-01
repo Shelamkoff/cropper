@@ -29,7 +29,7 @@ const isConfigObject = value => value !== null && typeof value === 'object' && !
  */
 function reportCleanupError(message, error) {
     try {
-        console.error(message, error)
+        Promise.resolve(console.error(message, error)).catch(() => {})
     } catch {
         // A host logger must not interrupt cleanup.
     }
@@ -207,7 +207,7 @@ export class Cropper {
             }
             if (this.#destroyed) {
                 try { viewport.destroy() } catch (error) {
-                    console.error('Cropper: viewport failed to destroy', error)
+                    reportCleanupError('Cropper: viewport failed to destroy', error)
                 }
                 return
             }
@@ -262,21 +262,8 @@ export class Cropper {
             })
         } catch (err) {
             if (this.#destroyed) return
-            for (let i = this.#handlers.length - 1; i >= 0; i--) {
-                try { this.#handlers[i].detach() } catch { /* initialization already failed */ }
-            }
-            this.#handlers = []
-            try {
-                if (this.#viewport) this.#viewport.destroy()
-                else this.#shape?.destroy()
-            } catch { /* initialization already failed */ }
-            this.#viewport = null
-            this.#shape = null
-            try { this.#imageCleanup?.() } catch { /* initialization already failed */ }
-            this.#imageCleanup = null
-            this.#image = null
-            this.#mountContainer = null
-            this.#options = { source: '' }
+            this.#releaseResources()
+            if (this.#destroyed) return
             this.#events.emit('error', {
                 error: err instanceof Error ? err : new Error(String(err)),
             })
@@ -499,6 +486,36 @@ export class Cropper {
         if (this.#destroyed) throw new Error('Cropper is destroyed')
     }
 
+    // Both failed setup and normal teardown release the same resources.
+    // Revoke each owner before calling application code that can reenter destroy().
+    #releaseResources() {
+        while (this.#handlers.length) {
+            const handler = this.#handlers.pop()
+            try { handler.detach() } catch (error) {
+                reportCleanupError('Cropper: interaction failed to detach', error)
+            }
+        }
+        const viewport = this.#viewport
+        const shape = this.#shape
+        this.#viewport = null
+        this.#shape = null
+        try {
+            if (viewport) viewport.destroy()
+            else shape?.destroy()
+        } catch (error) {
+            reportCleanupError(viewport ? 'Cropper: viewport failed to destroy' : 'Cropper: shape failed to destroy', error)
+        }
+
+        const cleanup = this.#imageCleanup
+        this.#imageCleanup = null
+        try { cleanup?.() } catch (error) {
+            reportCleanupError('Cropper: image cleanup failed', error)
+        }
+        this.#image = null
+        this.#mountContainer = null
+        this.#options = { source: '' }
+    }
+
     // ── Public API: Lifecycle ──────────────────────────────
 
     destroy() {
@@ -508,34 +525,7 @@ export class Cropper {
         this.#loadController.abort()
         this.#ready = false
 
-        for (let i = this.#handlers.length - 1; i >= 0; i--) {
-            try {
-                this.#handlers[i].detach()
-            } catch (error) {
-                reportCleanupError('Cropper: interaction failed to detach', error)
-            }
-        }
-        this.#handlers = []
-
-        if (this.#viewport) {
-            try { this.#viewport.destroy() } catch (error) {
-                reportCleanupError('Cropper: viewport failed to destroy', error)
-            }
-            this.#viewport = null
-        } else {
-            try { this.#shape?.destroy() } catch (error) {
-                reportCleanupError('Cropper: shape failed to destroy', error)
-            }
-        }
-        this.#shape = null
-
-        try { this.#imageCleanup?.() } catch (error) {
-            reportCleanupError('Cropper: image cleanup failed', error)
-        }
-        this.#imageCleanup = null
-        this.#image = null
-        this.#mountContainer = null
-        this.#options = { source: '' }
+        this.#releaseResources()
 
         this.#ownerDocument = null
         this.#events.emit('destroy')

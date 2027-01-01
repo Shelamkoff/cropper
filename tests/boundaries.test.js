@@ -30,6 +30,36 @@ test('public strategy and interaction constructors validate their numeric domain
   assert.throws(() => new KeyboardHandler({ zoomStep: 0 }), RangeError)
 })
 
+test('a late PNG fallback resolves or rejects the original render', async () => {
+  for (const outcome of ['success', 'null', 'throw']) {
+    const png = new Blob(['image'], { type: 'image/png' })
+    const ctx = { save() {}, restore() {}, fillRect() {}, translate() {}, scale() {}, drawImage() {} }
+    const formats = []
+    let finish
+    const canvas = {
+      getContext: () => ctx,
+      toBlob(done, format) {
+        formats.push(format)
+        if (format === 'image/webp') { finish = done; return }
+        if (outcome === 'throw') throw new Error('encoder failed')
+        done(outcome === 'null' ? null : png)
+      },
+    }
+    const result = new Renderer().render({
+      ownerDocument: { createElement: () => canvas },
+      image: { naturalWidth: 100, naturalHeight: 100 },
+      transform: { x: 0, y: 0, scale: 1, rotation: 0 },
+      clipRegion: { type: 'rect', cx: 50, cy: 50, rx: 50, ry: 50 },
+      fitScale: 1,
+      outputConfig: { width: 100 },
+    })
+    finish(null)
+    if (outcome === 'success') assert.equal(await result, png)
+    else await assert.rejects(result, outcome === 'throw' ? /encoder failed/ : /Failed to create image blob/)
+    assert.deepEqual(formats, ['image/webp', 'image/png'])
+  }
+})
+
 test('renderer rejects unsafe output before allocating a canvas', async () => {
   const renderer = new Renderer()
   const params = {

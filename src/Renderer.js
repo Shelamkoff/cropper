@@ -112,22 +112,11 @@ export class Renderer {
             ctx.restore()
         }
 
-        return await new Promise((resolve, reject) => {
-            canvas.toBlob(
-                (blob) => {
-                    if (blob) { resolve(blob); return }
-                    // Fallback to PNG
-                    canvas.toBlob(
-                        (pngBlob) => {
-                            if (pngBlob) resolve(pngBlob)
-                            else reject(new Error('Failed to create image blob'))
-                        },
-                        'image/png',
-                    )
-                },
-                format,
-                quality,
-            )
+        const encode = (type, quality = undefined) => new Promise(resolve => {
+            canvas.toBlob(resolve, type, quality)
         })
+        const blob = await encode(format, quality) ?? await encode('image/png')
+        if (!blob) throw new Error('Failed to create image blob')
+        return blob
     }
 }

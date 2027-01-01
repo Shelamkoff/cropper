@@ -1,5 +1,12 @@
 import { clamp } from './utils.js'
 
+/** Clamp before zooming so the pointer stays over the same image pixel at the limits. */
+export function zoomAt(transform, scale, limits, x, y) {
+    return TransformState.from(transform)
+        .withZoom(clamp(scale, limits.minScale, limits.maxScale), x, y)
+        .toPlain()
+}
+
 /**
  * Immutable value object representing the image transform.
  * Every mutation method returns a new instance.

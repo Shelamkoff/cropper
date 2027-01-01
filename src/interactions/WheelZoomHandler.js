@@ -1,4 +1,4 @@
-import { clamp } from '../utils.js'
+import { zoomAt } from '../TransformState.js'
 
 /**
  * Wheel-based zoom interaction — zooms toward the cursor position.
@@ -46,19 +46,12 @@ export class WheelZoomHandler {
         const t = this.#ctx.getTransform()
         const { limits } = this.#ctx
         const multiplier = e.deltaY > 0 ? (1 - this.#zoomFactor) : (1 + this.#zoomFactor)
-        const newScale = clamp(t.scale * multiplier, limits.minScale, limits.maxScale)
 
         // Zoom toward cursor
         const rect = this.#ctx.viewportElement.getBoundingClientRect()
         const pivotX = e.clientX - rect.left
         const pivotY = e.clientY - rect.top
 
-        const ratio = newScale / t.scale
-        this.#ctx.setTransform({
-            x: pivotX - (pivotX - t.x) * ratio,
-            y: pivotY - (pivotY - t.y) * ratio,
-            scale: newScale,
-            rotation: t.rotation,
-        })
+        this.#ctx.setTransform(zoomAt(t, t.scale * multiplier, limits, pivotX, pivotY))
     }
 }
