@@ -3553,6 +3553,7 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) for (const tag
                     const mask = super.renderMask(size, doc)
                     const media = mask.appendChild(doc.createElement(tag))
                     media.controls = true
+                    media.preload = 'auto'
                     media.style.cssText = 'position:absolute;top:20px;left:20px;width:300px;pointer-events:auto;'
                     if (tag === 'video') {
                         media.style.height = '180px'
@@ -3579,7 +3580,7 @@ for (const modulePath of ['/src/index.js', '/dist/src/index.js']) for (const tag
         try {
             const read = () => page.evaluate(() => window.mediaPointerCropper.getTransform())
             const media = page.locator(tag + '[controls]')
-            await page.waitForFunction(tag => document.querySelector(tag + '[controls]').readyState >= 2, tag)
+            await page.waitForFunction(tag => document.querySelector(tag + '[controls]').readyState >= 2, tag, { timeout: 8000 })
             const box = await media.boundingBox()
             const x = box.x + 120
             const y = tag === 'video' ? box.y + 70 : box.y + box.height - 18
